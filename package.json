@@ -21,7 +21,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "node dist/index.js",
-    "pack:mcpb": "scripts/pack-mcpb.sh"
+    "pack:mcpb": "scripts/pack-mcpb.sh",
+    "ci": "scripts/ci-local.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

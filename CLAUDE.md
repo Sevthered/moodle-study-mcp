@@ -33,7 +33,8 @@ preset.
   field. Never print, log or commit a token or password; mask them in every log line. The tool
   never sees the user's password.
 - **Token storage.** Read order: env var (`MOODLE_TOKEN` or per-site form), then the OS keychain.
-  One item per site. Windows: local-machine persistence. No plaintext-file fallback.
+  One item per site. No plaintext-file fallback. Windows: the keyring library cannot choose the
+  credential's persistence, so it may roam with a roaming profile — accepted for v1, documented.
 - **REST calls by POST, token in the body.** The token goes in a URL only when downloading from
   `webservice/pluginfile.php`.
 - **Be gentle with the server.** In-memory cache only (site info + courses 30 min, contents +
@@ -79,6 +80,9 @@ preset.
   CAS, skipped when Chrome is absent) · `npm run build`
 - `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual]`, `status`, `logout`,
   `remove-site`, `smoke`). No arguments = MCP server on stdio.
+- `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged
+  secret scan). Run before every push: GitHub Actions on this private repo shares a small Free-plan
+  budget that is often exhausted.
 - `npm run pack:mcpb` — `release/moodle-study-mcp-<version>.mcpb` with keychain binaries for macOS
   and Windows.
 - `npx @modelcontextprotocol/inspector node dist/index.js` — manual protocol testing.
