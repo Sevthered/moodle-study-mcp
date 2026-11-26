@@ -15,8 +15,22 @@ export interface ClientOptions {
 
 type Params = Record<string, unknown>;
 
-const AUTH_ERRORS = new Set(['invalidtoken', 'accessexception']);
+const SITE_INFO = 'core_webservice_get_site_info';
 const MAX_RETRY_AFTER_MS = 30_000;
+
+/** Retry-After is either delta-seconds or an HTTP-date. */
+export function retryAfterMs(header: string | null, now = Date.now()): number | null {
+  if (header === null) return null;
+  const seconds = Number(header);
+  if (header.trim() !== '' && Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(header);
+  return Number.isNaN(date) ? null : Math.max(0, date - now);
+}
+
+function isRedirectError(err: unknown): boolean {
+  const cause = (err as { cause?: { message?: string } })?.cause?.message ?? '';
+  return /redirect/i.test(cause) || /redirect/i.test((err as Error)?.message ?? '');
+}
 
 /** Moodle REST array/object syntax: a[0]=x, o[name]=y, options[0][name]=z. */
 export function flattenParams(params: Params, prefix = '', out = new URLSearchParams()): URLSearchParams {
@@ -67,6 +81,20 @@ export class MoodleClient {
   async call<T>(fn: string, params: Params = {}, signal?: AbortSignal): Promise<T> {
     if (!isAllowed(fn)) throw new NotAllowedError(fn);
     if (this.stopped) throw new AuthExpiredError(this.wwwroot);
+    try {
+      return await this.send<T>(fn, params, signal);
+    } catch (err) {
+      // Moodle also answers accessexception when a function is missing from the service or
+      // blocked for this user. Only treat it as an expired session if site info fails too.
+      if (err instanceof MoodleError && err.code === 'accessexception' && fn !== SITE_INFO) {
+        await this.send(SITE_INFO, {}, signal);
+        throw new MoodleError('accessexception', `${fn} is not available to this account on this site.`);
+      }
+      throw err;
+    }
+  }
+
+  private async send<T>(fn: string, params: Params, signal?: AbortSignal): Promise<T> {
 
     const body = flattenParams({ ...params, wstoken: this.token, wsfunction: fn, moodlewsrestformat: 'json' });
     const url = `${this.wwwroot}/webservice/rest/server.php`;
@@ -80,10 +108,15 @@ export class MoodleClient {
             headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
             body: body.toString(),
             signal,
+            // A redirect would re-send the POST body — token included — to wherever it points.
+            redirect: 'error',
           }),
         );
       } catch (err) {
         if (signal?.aborted) throw err;
+        if (isRedirectError(err)) {
+          throw new HttpError(0, `${this.wwwroot} answered with a redirect; refusing to follow it with the token. Check the site URL.`);
+        }
         if (attempt >= this.maxTries) throw new HttpError(0, `Network error calling ${fn}: ${(err as Error).message}`);
         await this.backoff(attempt, null, fn);
         continue;
@@ -94,12 +127,15 @@ export class MoodleClient {
         await this.backoff(attempt, response.headers.get('retry-after'), fn);
         continue;
       }
+      if (response.status >= 300 && response.status < 400) {
+        throw new HttpError(response.status, `${this.wwwroot} answered with a redirect; refusing to follow it with the token. Check the site URL.`);
+      }
       if (!response.ok) throw new HttpError(response.status, `HTTP ${response.status} calling ${fn}`);
 
       const data = (await response.json()) as unknown;
       if (data && typeof data === 'object' && 'exception' in data) {
         const e = data as { errorcode?: string; message?: string };
-        if (e.errorcode && AUTH_ERRORS.has(e.errorcode)) {
+        if (e.errorcode === 'invalidtoken' || (e.errorcode === 'accessexception' && fn === SITE_INFO)) {
           this.stopped = true;
           throw new AuthExpiredError(this.wwwroot);
         }
@@ -111,8 +147,9 @@ export class MoodleClient {
 
   private async backoff(attempt: number, retryAfter: string | null, fn: string): Promise<void> {
     let ms = 500 * 2 ** (attempt - 1) * (1 + this.random());
-    const seconds = retryAfter !== null ? Number(retryAfter) : NaN;
-    if (Number.isFinite(seconds)) ms = Math.max(ms, seconds * 1000);
+    const asked = retryAfterMs(retryAfter);
+    if (asked !== null) ms = Math.max(ms, asked);
+    // Capped so a tool call cannot hang for minutes; the cap is a deliberate trade-off.
     ms = Math.min(ms, MAX_RETRY_AFTER_MS);
     log('warn', `retrying ${fn} in ${Math.round(ms)} ms (attempt ${attempt + 1}/${this.maxTries})`);
     await this.sleep(ms);

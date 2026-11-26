@@ -5,7 +5,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { looksLikeSecret, redact } from '../src/redact.js';
 import { decodeAppToken, launchUrl } from '../src/auth/apptoken.js';
-import { MoodleClient, flattenParams } from '../src/moodle/client.js';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { MoodleClient, flattenParams, retryAfterMs } from '../src/moodle/client.js';
 import { AuthExpiredError, NotAllowedError } from '../src/moodle/errors.js';
 import { Limiter } from '../src/moodle/limiter.js';
 import { SiteStore, aliasFor, normalizeWwwroot } from '../src/config/sites.js';
@@ -109,6 +111,36 @@ describe('MoodleClient', () => {
     } finally {
       await m.close();
     }
+  });
+
+  it('refuses to follow a redirect, so the token never reaches another host (review H1)', async () => {
+    let leaked = false;
+    const other = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => ((leaked = b.includes(FAKE_TOKEN)), res.end('{}')));
+    });
+    await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));
+    const site = http.createServer((_req, res) => {
+      res.writeHead(307, { Location: `http://localhost:${(other.address() as AddressInfo).port}/collect` });
+      res.end();
+    });
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    try {
+      const client = new MoodleClient(`http://127.0.0.1:${(site.address() as AddressInfo).port}`, FAKE_TOKEN, { limiter: noWait(), sleep: instant });
+      await expect(client.call('core_webservice_get_site_info')).rejects.toThrow(/redirect/);
+      expect(leaked).toBe(false);
+    } finally {
+      site.close();
+      other.close();
+    }
+  });
+
+  it('parses Retry-After as seconds or HTTP-date (review L2)', () => {
+    expect(retryAfterMs('3')).toBe(3000);
+    expect(retryAfterMs(new Date(10_000).toUTCString(), 4_000)).toBe(6000);
+    expect(retryAfterMs('soon')).toBeNull();
+    expect(retryAfterMs(null)).toBeNull();
   });
 
   it('flattens Moodle array syntax', () => {
