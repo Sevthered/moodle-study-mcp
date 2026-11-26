@@ -30,7 +30,8 @@ git), start at `wiki/hot.md`.
 - **Anonymised fixtures only.** No real names, emails, user IDs, course content or tokens in tests.
 - **This repo will be public.** Never commit spike output, institution-specific findings,
   correspondence, or anything from `wiki/`. Public `docs/` is written last.
-- English for code, docs, commits and issues.
+- **English everywhere** — replies to the user, code, docs, commits, issues. Spanish or Catalan
+  source material is input to translate, never a cue to switch language.
 
 ## Decided scope
 
