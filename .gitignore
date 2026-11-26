@@ -1,0 +1,25 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# Secrets — tokens never live in the repo
+.env
+.env.*
+*.pem
+*.key
+*token*.txt
+
+# Dependencies and build output (language pending)
+node_modules/
+dist/
+build/
+coverage/
+__pycache__/
+*.py[cod]
+.venv/
+*.mcpb
+
+# Logs
+*.log
