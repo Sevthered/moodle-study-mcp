@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { looksLikeSecret, redact } from '../src/redact.js';
 import { decodeAppToken, launchUrl } from '../src/auth/apptoken.js';
 import http from 'node:http';
@@ -13,8 +13,9 @@ import { Limiter } from '../src/moodle/limiter.js';
 import { SiteStore, aliasFor, normalizeWwwroot } from '../src/config/sites.js';
 import { currentAcademicYear, isAcademicYear } from '../src/presets.js';
 import { envVarFor, OsTokenStore } from '../src/auth/token-store.js';
-import { removeProfile, sweepStaleProfiles } from '../src/auth/browser-login.js';
-import { FAKE_TOKEN, startFakeMoodle } from './fixtures/fake-moodle.js';
+import { isTestSessionUrl, removeProfile, sweepStaleProfiles } from '../src/auth/browser-login.js';
+import { TtlCache } from '../src/cache.js';
+import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle } from './fixtures/fake-moodle.js';
 
 const noWait = () => new Limiter(2, 0);
 const instant = async () => {};
@@ -32,6 +33,24 @@ describe('redact', () => {
     expect(looksLikeSecret(FAKE_TOKEN)).toBe(true);
     expect(looksLikeSecret('moodlemobile://token=abc')).toBe(true);
     expect(looksLikeSecret('https://e-aules.uab.cat/2026-27')).toBe(false);
+  });
+  it('catches private tokens, raw launch payloads and URL-encoded launch URLs (review L1)', () => {
+    const payload = fakeLaunchUrl('https://moodle.example.edu', 'p').replace('moodlemobile://token=', '');
+    const encoded = encodeURIComponent(fakeLaunchUrl('https://moodle.example.edu', 'p'));
+    for (const secret of [FAKE_PRIVATE, payload, encoded, `https://x/?next=${encoded}`]) {
+      expect(looksLikeSecret(secret)).toBe(true);
+      const out = redact(`error: ${secret} end`);
+      expect(out).not.toContain(FAKE_PRIVATE);
+      expect(out).not.toContain(payload.slice(0, 40));
+      expect(out).toMatch(/^error: .* end$/);
+    }
+    // Ordinary long text is left alone.
+    expect(looksLikeSecret('core_course_get_enrolled_courses_by_timeline_classification')).toBe(false);
+    expect(redact('https://e-aules.uab.cat/2026-27/course/view.php?id=101')).toBe('https://e-aules.uab.cat/2026-27/course/view.php?id=101');
+  });
+  it('never echoes a bad URL back (review L1)', () => {
+    expect(() => normalizeWwwroot(`oops ${FAKE_PRIVATE}`)).toThrow(/^Not a valid URL\./);
+    expect(() => normalizeWwwroot(`oops ${FAKE_PRIVATE}`)).not.toThrow(new RegExp(FAKE_PRIVATE));
   });
 });
 
@@ -137,6 +156,39 @@ describe('MoodleClient', () => {
     }
   });
 
+  it('fails at once, without an early retry, when Retry-After exceeds the cap (review L2)', async () => {
+    const m = await startFakeMoodle();
+    const waits: number[] = [];
+    try {
+      m.failNext(503, 1, '120');
+      const client = new MoodleClient(m.wwwroot, FAKE_TOKEN, { limiter: noWait(), sleep: async (ms) => void waits.push(ms) });
+      await expect(client.call('core_webservice_get_site_info')).rejects.toThrow(/asked to wait 120 s/);
+      expect(m.calls).toHaveLength(1);
+      expect(waits).toEqual([]);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('treats accessexception as expired only if site info fails too (review L4)', async () => {
+    const answers: Record<string, unknown> = {
+      core_course_get_enrolled_courses_by_timeline_classification: { exception: 'x', errorcode: 'accessexception', message: 'Access control exception' },
+      core_webservice_get_site_info: { sitename: 's' },
+    };
+    const fetchStub = async (_url: string, init: RequestInit) => {
+      const fn = new URLSearchParams(String(init.body)).get('wsfunction')!;
+      return new Response(JSON.stringify(answers[fn]), { status: 200 });
+    };
+    const client = new MoodleClient('https://x', FAKE_TOKEN, { fetch: fetchStub, limiter: noWait(), sleep: instant });
+    const fn = 'core_course_get_enrolled_courses_by_timeline_classification';
+    await expect(client.call(fn)).rejects.toThrow(/not available to this account/);
+    await expect(client.call('core_webservice_get_site_info')).resolves.toEqual({ sitename: 's' }); // not stopped
+
+    answers.core_webservice_get_site_info = answers[fn];
+    await expect(client.call(fn)).rejects.toBeInstanceOf(AuthExpiredError);
+    await expect(client.call('core_webservice_get_site_info')).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+
   it('parses Retry-After as seconds or HTTP-date (review L2)', () => {
     expect(retryAfterMs('3')).toBe(3000);
     expect(retryAfterMs(new Date(10_000).toUTCString(), 4_000)).toBe(6000);
@@ -166,6 +218,34 @@ describe('Limiter', () => {
       ),
     );
     expect(peak).toBe(2);
+  });
+  it('spaces request starts at least 1 s apart (fake timers)', async () => {
+    vi.useFakeTimers({ now: 100_000 });
+    try {
+      const l = new Limiter(2, 1000);
+      const t0 = Date.now();
+      const starts: number[] = [];
+      const all = Promise.all(Array.from({ length: 4 }, () => l.run(async () => void starts.push(Date.now() - t0))));
+      await vi.advanceTimersByTimeAsync(5000);
+      await all;
+      expect(starts).toEqual([0, 1000, 2000, 3000]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('TtlCache', () => {
+  it('a failed load does not evict a newer entry (review L3)', async () => {
+    const cache = new TtlCache();
+    let loads = 0;
+    let rejectFirst!: (e: Error) => void;
+    const first = cache.get('k', 60_000, () => (loads++, new Promise<string>((_, reject) => (rejectFirst = reject))));
+    await cache.get('k', 60_000, async () => (loads++, 'fresh'), true);
+    rejectFirst(new Error('boom'));
+    await expect(first).rejects.toThrow('boom');
+    expect(await cache.get('k', 60_000, async () => (loads++, 'again'))).toBe('fresh');
+    expect(loads).toBe(2);
   });
 });
 
@@ -222,6 +302,16 @@ describe('sites and presets', () => {
   });
 });
 
+describe('typeoflogin=1 redirect steering', () => {
+  it('recognises only the post-login testsession hop on the site', () => {
+    const w = 'https://moodle.example.edu/2026-27';
+    expect(isTestSessionUrl(`${w}/login/index.php?testsession=42`, w)).toBe(true);
+    expect(isTestSessionUrl(`${w}/login/index.php`, w)).toBe(false);
+    expect(isTestSessionUrl(`https://moodle.example.edu/2025-26/login/index.php?testsession=42`, w)).toBe(false);
+    expect(isTestSessionUrl(`https://evil.example/2026-27/login/index.php?testsession=42`, w)).toBe(false);
+  });
+});
+
 describe('browser profile cleanup (M4)', () => {
   it('never throws when the profile cannot be removed', () => {
     if (process.platform === 'win32' || process.getuid?.() === 0) return; // chmod does not block root / Windows
@@ -263,13 +353,46 @@ describe('browser profile cleanup (M4)', () => {
   });
 });
 
-describe('token store env handling', () => {
-  const site = { alias: '2026-27', wwwroot: 'https://x', sitename: '', typeoflogin: 2, loginMethods: [], addedAt: '' };
-  it('prefers the per-site env var, then MOODLE_TOKEN for a single site', async () => {
+describe('token store env handling (review M1)', () => {
+  const site = { alias: '2026-27', wwwroot: 'https://moodle.example.edu/2026-27', sitename: '', typeoflogin: 2, loginMethods: [], addedAt: '' };
+  const other = { ...site, alias: 'other', wwwroot: 'https://other.example.edu' };
+  const a = 'a'.repeat(32);
+  const b = 'b'.repeat(32);
+  // No keychain in unit tests: a store whose keychain lookup is never reached returns env only.
+  const envOnly = (env: NodeJS.ProcessEnv) => {
+    const store = new OsTokenStore(env);
+    (store as unknown as { entry: () => Promise<unknown> }).entry = async () => ({ getPassword: async () => null });
+    return store;
+  };
+  it('uses an env token only when its URL variable names the site', async () => {
     expect(envVarFor('2026-27')).toBe('MOODLE_TOKEN_2026_27');
-    const perSite = new OsTokenStore({ MOODLE_TOKEN_2026_27: 'a'.repeat(32), MOODLE_TOKEN: 'b'.repeat(32) });
-    expect(await perSite.get(site, 2)).toEqual({ token: 'a'.repeat(32), source: 'env' });
-    const single = new OsTokenStore({ MOODLE_TOKEN: 'b'.repeat(32) });
-    expect(await single.get(site, 1)).toEqual({ token: 'b'.repeat(32), source: 'env' });
+    const env = { MOODLE_TOKEN_2026_27: a, MOODLE_URL_2026_27: 'https://moodle.example.edu/2026-27/', MOODLE_TOKEN: b, MOODLE_URL: 'https://other.example.edu' };
+    expect(await envOnly(env).get(site)).toEqual({ token: a, source: 'env' });
+    expect(await envOnly(env).get(other)).toEqual({ token: b, source: 'env' });
+  });
+  it('never sends MOODLE_TOKEN to a site its MOODLE_URL does not name, nor without MOODLE_URL', async () => {
+    expect(await envOnly({ MOODLE_TOKEN: b }).get(site)).toBeNull();
+    expect(await envOnly({ MOODLE_TOKEN: b, MOODLE_URL: 'https://old.example.edu/2025-26' }).get(site)).toBeNull();
+    expect(await envOnly({ MOODLE_TOKEN_2026_27: a }).get(site)).toBeNull();
+    expect(await envOnly({ MOODLE_TOKEN_2026_27: a, MOODLE_URL_2026_27: 'not a url' }).get(site)).toBeNull();
+  });
+  it('refuses aliases whose env variable names collide', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
+    const store = new SiteStore(path.join(dir, 'sites.json'));
+    const base = { sitename: 's', typeoflogin: 2, loginMethods: ['browser' as const], addedAt: '' };
+    await store.upsert({ ...base, alias: 'a.b', wwwroot: 'https://a.example' }, false);
+    await expect(store.upsert({ ...base, alias: 'a_b', wwwroot: 'https://b.example' }, false)).rejects.toThrow(/MOODLE_TOKEN_A_B/);
+    await expect(store.upsert({ ...base, alias: 'A-B', wwwroot: 'https://b.example' }, false)).rejects.toThrow(/too close/);
+  });
+});
+
+describe('site file writes (review L7)', () => {
+  it('serialises concurrent upserts so none is lost, and leaves no temp files', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
+    const store = new SiteStore(path.join(dir, 'sites.json'));
+    const base = { sitename: 's', typeoflogin: 2, loginMethods: ['browser' as const], addedAt: '' };
+    await Promise.all(Array.from({ length: 8 }, (_, i) => store.upsert({ ...base, alias: `s${i}`, wwwroot: `https://s${i}.example` }, false)));
+    expect((await store.load()).sites).toHaveLength(8);
+    expect(fs.readdirSync(dir)).toEqual(['sites.json']);
   });
 });

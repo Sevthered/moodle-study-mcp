@@ -3,19 +3,36 @@
  * the user or the model. It cannot catch personal data (names have no shape), so never log
  * free page text or raw API fields — log allow-listed fields only.
  */
+
+/** A base64 run long enough to be an app-launch payload: base64(md5:::token[:::privatetoken]). */
+const BASE64_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
+
+function isLaunchPayload(candidate: string): boolean {
+  try {
+    return Buffer.from(candidate, 'base64').toString('latin1').includes(':::');
+  } catch {
+    return false;
+  }
+}
+
 const PATTERNS: Array<[RegExp, string]> = [
   [/[a-z][a-z0-9+.-]*:\/\/token=[A-Za-z0-9+/=%_-]+/gi, '[app-launch-url]'],
+  // URL-encoded launch URL, e.g. inside a query string: moodlemobile%3A%2F%2Ftoken%3D…
+  [/[a-z][a-z0-9+.-]*%3A%2F%2Ftoken%3D[A-Za-z0-9+/=%_-]+/gi, '[app-launch-url]'],
   [/\b(wstoken|token|privatetoken|ticket|passport|code|state|SAMLResponse|SAMLRequest)=[^&\s"']+/gi, '$1=[redacted]'],
-  [/\b[a-f0-9]{32}\b/gi, '[hex32]'],
+  // Tokens (32) and private tokens (64) are letters and digits; any run of 32+ is masked.
+  [/\b[A-Za-z0-9]{32,}\b/g, '[secret]'],
 ];
 
 export function redact(text: string): string {
-  let out = text;
+  let out = text.replace(BASE64_RUN, (m) => (isLaunchPayload(m) ? '[app-launch-payload]' : m));
   for (const [re, repl] of PATTERNS) out = out.replace(re, repl);
   return out;
 }
 
-/** True if a value looks like a Moodle token or an app-launch URL carrying one. */
+/** True if a value looks like a Moodle token, a private token, or an app-launch URL or payload. */
 export function looksLikeSecret(value: string): boolean {
-  return /\b[a-zA-Z0-9]{32}\b/.test(value) || /:\/\/token=/i.test(value);
+  if (/\b[A-Za-z0-9]{32,}\b/.test(value)) return true;
+  if (/:\/\/token=/i.test(value) || /%3A%2F%2Ftoken%3D/i.test(value)) return true;
+  return (value.match(BASE64_RUN) ?? []).some(isLaunchPayload);
 }

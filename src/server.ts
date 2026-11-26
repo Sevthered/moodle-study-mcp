@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import { Service } from './service.js';
+import { Service, otherLogins } from './service.js';
 import { PRESETS } from './presets.js';
 import { looksLikeSecret, redact } from './redact.js';
 import { log } from './log.js';
@@ -96,7 +96,8 @@ export function createServer(service = new Service()): McpServer {
           error: r.error ? redact(r.error) : null,
         }));
         const text = sites.length
-          ? sites
+          ? `${DATA_NOTE}\n` +
+            sites
               .map(
                 (s) =>
                   `- **${s.alias}**${s.isDefault ? ' (default)' : ''} — ${s.sitename} <${s.url}> — ` +
@@ -168,8 +169,9 @@ export function createServer(service = new Service()): McpServer {
       guarded(args, async () => {
         const { site, isDefault } = await service.addSite({ url: args.url, preset: args.preset, year: args.year, alias: args.alias, makeDefault: args.make_default });
         const out = { alias: site.alias, url: site.wwwroot, sitename: site.sitename, isDefault, loginMethods: site.loginMethods };
-        const next = site.loginMethods.includes('browser') ? 'Next: call login to sign in.' : 'Next: run "moodle-study-mcp login" in a terminal to sign in.';
-        return { content: [{ type: 'text', text: `Added **${site.alias}** — ${site.sitename} <${site.wwwroot}>${isDefault ? ' (default)' : ''}. ${next}` }], structuredContent: out };
+        const next = site.loginMethods.includes('browser') ? 'Next: call login to sign in.' : `Next: ${otherLogins(site)}`;
+        const text = `Added **${site.alias}** <${site.wwwroot}>${isDefault ? ' (default)' : ''}. ${next}\n${DATA_NOTE}\nSite name: ${site.sitename}`;
+        return { content: [{ type: 'text', text }], structuredContent: out };
       }),
   );
 
@@ -180,16 +182,17 @@ export function createServer(service = new Service()): McpServer {
       title: 'Remove a Moodle site',
       description: 'Removes a configured site and deletes its stored token from this computer.',
       inputSchema: z.object({ site: z.string().max(64) }),
-      outputSchema: z.object({ alias: z.string(), tokenDeleted: z.boolean() }),
+      outputSchema: z.object({ alias: z.string(), tokenDeleted: z.boolean(), tokenDeleteError: z.string().nullable() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(args, async () => {
         const r = await service.removeSite(args.site);
-        return {
-          content: [{ type: 'text', text: `Removed ${r.site.alias}${r.tokenDeleted ? ' and deleted its stored token' : ''}.` }],
-          structuredContent: { alias: r.site.alias, tokenDeleted: r.tokenDeleted },
-        };
+        const error = r.tokenDeleteError ? redact(r.tokenDeleteError) : null;
+        const text = error
+          ? `Removed ${r.site.alias} from the site list, but its stored token could NOT be deleted from the OS keychain (${error}). Delete the "moodle-study-mcp" item for ${r.site.wwwroot} by hand.`
+          : `Removed ${r.site.alias}${r.tokenDeleted ? ' and deleted its stored token' : ''}.`;
+        return { content: [{ type: 'text', text }], structuredContent: { alias: r.site.alias, tokenDeleted: r.tokenDeleted, tokenDeleteError: error } };
       }),
   );
 
@@ -209,7 +212,7 @@ export function createServer(service = new Service()): McpServer {
       guarded(args, async () => {
         const { site, info } = await service.login(args.site, ctx.mcpReq.signal);
         return {
-          content: [{ type: 'text', text: `Signed in to ${site.alias} (${info.sitename}) as ${info.fullname}.` }],
+          content: [{ type: 'text', text: `Signed in to ${site.alias}.\n${DATA_NOTE}\nSite: ${info.sitename}\nSigned in as: ${info.fullname}` }],
           structuredContent: { site: site.alias, sitename: info.sitename, signedInAs: info.fullname, release: info.release },
         };
       }),

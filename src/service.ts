@@ -41,6 +41,14 @@ const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', pa
 
 const iso = (seconds: unknown) => (typeof seconds === 'number' && seconds > 0 ? new Date(seconds * 1000).toISOString().slice(0, 10) : null);
 
+/** Terminal-only ways to sign in to a site, for error messages. */
+export function otherLogins(site: Site): string {
+  const ways = [];
+  if (site.loginMethods.includes('manual')) ways.push(`"moodle-study-mcp login --manual --site ${site.alias}" (sign in with any browser)`);
+  if (site.loginMethods.includes('paste')) ways.push(`"moodle-study-mcp login --paste --site ${site.alias}" (paste a token from Moodle's Security keys page)`);
+  return ways.length ? `In a terminal, run ${ways.join(' or ')}.` : 'No other sign-in method is available for this site.';
+}
+
 export class Service {
   readonly sites: SiteStore;
   readonly tokens: TokenStore;
@@ -85,7 +93,9 @@ export class Service {
       throw new Error(`${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
     }
     const canonical = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || wwwroot);
-    const methods: LoginMethod[] = preset?.loginMethods ?? (pc.typeoflogin === LOGIN_VIA_APP ? ['paste'] : ['browser', 'manual', 'paste']);
+    // typeoflogin 1: launch.php works only right after a login, which the automated browser can
+    // arrange (Referer + testsession redirect) but a user's own browser cannot — so no manual.
+    const methods: LoginMethod[] = preset?.loginMethods ?? (pc.typeoflogin === LOGIN_VIA_APP ? ['browser', 'paste'] : ['browser', 'manual', 'paste']);
     const site: Site = {
       alias,
       wwwroot: canonical,
@@ -99,11 +109,15 @@ export class Service {
     return { site, isDefault: config.defaultSite === site.alias };
   }
 
+  /** Removes the site from the config, then its keychain item. A keychain failure is reported, not hidden. */
   async removeSite(alias: string) {
     const site = await this.sites.remove(alias);
-    const deleted = await this.tokens.delete(site).catch(() => false);
     this.forget(site);
-    return { site, tokenDeleted: deleted };
+    try {
+      return { site, tokenDeleted: await this.tokens.delete(site), tokenDeleteError: null };
+    } catch (err) {
+      return { site, tokenDeleted: false, tokenDeleteError: (err as Error).message };
+    }
   }
 
   // ---- auth ----------------------------------------------------------------------------------
@@ -111,11 +125,21 @@ export class Service {
   async login(alias: string | undefined, signal?: AbortSignal) {
     const site = await this.sites.resolve(alias);
     if (!site.loginMethods.includes('browser')) {
-      throw new Error(`${site.alias} does not support browser login; run "moodle-study-mcp login --site ${site.alias}" in a terminal.`);
+      throw new Error(`${site.alias} does not support browser login. ${otherLogins(site)}`);
     }
     const pc = await getPublicConfig(site.wwwroot, this.fetch);
-    const token = await this.browserLogin({ wwwroot: site.wwwroot, altWwwroots: [pc.wwwroot, pc.httpswwwroot ?? ''], signal });
+    const token = await this.browserLogin({
+      wwwroot: site.wwwroot,
+      altWwwroots: [pc.wwwroot, pc.httpswwwroot ?? ''],
+      viaLoginPage: pc.typeoflogin === LOGIN_VIA_APP,
+      signal,
+    });
     return this.storeVerified(site, token);
+  }
+
+  /** Unauthenticated public config, through the service's fetch (so tests can fake it). */
+  publicConfig(site: Site) {
+    return getPublicConfig(site.wwwroot, this.fetch);
   }
 
   /** Verifies a freshly captured token against the site, then stores it. Returns status only. */
@@ -128,8 +152,7 @@ export class Service {
 
   async authStatus(alias?: string) {
     const site = await this.sites.resolve(alias);
-    const config = await this.sites.load();
-    const found = await this.tokens.get(site, config.sites.length);
+    const found = await this.tokens.get(site);
     if (!found) return { site, signedIn: false as const, source: null, info: null, error: null };
     try {
       const info = await this.siteInfo(site, true);
@@ -141,8 +164,7 @@ export class Service {
 
   async logout(alias?: string) {
     const site = await this.sites.resolve(alias);
-    const config = await this.sites.load();
-    const found = await this.tokens.get(site, config.sites.length).catch(() => null);
+    const found = await this.tokens.get(site).catch(() => null);
     const deleted = await this.tokens.delete(site);
     this.forget(site);
     return { site, deleted, envStillSet: found?.source === 'env' };
@@ -158,7 +180,7 @@ export class Service {
       let info: SiteInfo | null = null;
       let error: string | null = null;
       try {
-        source = (await this.tokens.get(site, config.sites.length))?.source ?? null;
+        source = (await this.tokens.get(site))?.source ?? null;
         if (source) info = await this.siteInfo(site);
       } catch (err) {
         error = (err as Error).message;
@@ -224,8 +246,7 @@ export class Service {
   }
 
   private async client(site: Site): Promise<MoodleClient> {
-    const config = await this.sites.load();
-    const found = await this.tokens.get(site, config.sites.length);
+    const found = await this.tokens.get(site);
     if (!found) throw new NotSignedInError(site.alias);
     const cached = this.clients.get(site.wwwroot);
     if (cached && cached.token === found.token) return cached.client;

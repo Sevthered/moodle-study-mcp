@@ -124,7 +124,12 @@ export class MoodleClient {
 
       if (response.status === 429 || response.status >= 500) {
         if (attempt >= this.maxTries) throw new HttpError(response.status, `HTTP ${response.status} calling ${fn}`);
-        await this.backoff(attempt, response.headers.get('retry-after'), fn);
+        const asked = retryAfterMs(response.headers.get('retry-after'));
+        if (asked !== null && asked > MAX_RETRY_AFTER_MS) {
+          // Honour the server: do not retry early, and do not hang the tool call for minutes.
+          throw new HttpError(response.status, `${this.wwwroot} is busy (HTTP ${response.status}) and asked to wait ${Math.ceil(asked / 1000)} s. Try again later.`);
+        }
+        await this.backoff(attempt, asked, fn);
         continue;
       }
       if (response.status >= 300 && response.status < 400) {
@@ -145,11 +150,9 @@ export class MoodleClient {
     }
   }
 
-  private async backoff(attempt: number, retryAfter: string | null, fn: string): Promise<void> {
+  private async backoff(attempt: number, asked: number | null, fn: string): Promise<void> {
     let ms = 500 * 2 ** (attempt - 1) * (1 + this.random());
-    const asked = retryAfterMs(retryAfter);
     if (asked !== null) ms = Math.max(ms, asked);
-    // Capped so a tool call cannot hang for minutes; the cap is a deliberate trade-off.
     ms = Math.min(ms, MAX_RETRY_AFTER_MS);
     log('warn', `retrying ${fn} in ${Math.round(ms)} ms (attempt ${attempt + 1}/${this.maxTries})`);
     await this.sleep(ms);

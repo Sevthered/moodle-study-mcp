@@ -1,4 +1,5 @@
-import type { Site } from '../config/sites.js';
+import { envSuffix, normalizeWwwroot, type Site } from '../config/sites.js';
+import { log } from '../log.js';
 
 const SERVICE = 'moodle-study-mcp';
 
@@ -8,7 +9,7 @@ export class KeychainUnavailableError extends Error {
   constructor(cause: unknown) {
     super(
       `The OS credential store is not available (${(cause as Error)?.message ?? cause}). ` +
-        'moodle-study-mcp never falls back to a plaintext file. Set MOODLE_TOKEN in the client config instead.',
+        'moodle-study-mcp never falls back to a plaintext file. Set MOODLE_TOKEN and MOODLE_URL in the client config instead.',
     );
     this.name = 'KeychainUnavailableError';
   }
@@ -16,11 +17,16 @@ export class KeychainUnavailableError extends Error {
 
 /** Per-site env var name: MOODLE_TOKEN_2026_27 for alias "2026-27". */
 export function envVarFor(alias: string): string {
-  return `MOODLE_TOKEN_${alias.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  return `MOODLE_TOKEN_${envSuffix(alias)}`;
+}
+
+/** The URL variable that must accompany a token variable: MOODLE_TOKEN_X needs MOODLE_URL_X. */
+export function urlVarFor(tokenVar: string): string {
+  return tokenVar.replace(/^MOODLE_TOKEN/, 'MOODLE_URL');
 }
 
 export interface TokenStore {
-  get(site: Site, siteCount: number): Promise<{ token: string; source: TokenSource } | null>;
+  get(site: Site): Promise<{ token: string; source: TokenSource } | null>;
   set(site: Site, token: string): Promise<void>;
   delete(site: Site): Promise<boolean>;
 }
@@ -28,13 +34,41 @@ export interface TokenStore {
 type Keyring = typeof import('@napi-rs/keyring');
 
 /**
- * Read order: per-site env var, then MOODLE_TOKEN (only when one site is configured), then the
- * OS keychain (one item per wwwroot). Never args, never a file.
+ * Read order: per-site env pair (MOODLE_TOKEN_<ALIAS> + MOODLE_URL_<ALIAS>), then the generic pair
+ * (MOODLE_TOKEN + MOODLE_URL), then the OS keychain (one item per wwwroot). An env token is used
+ * only when its URL variable names this site's wwwroot, so it can never be sent to another site.
+ * Never args, never a file.
  */
 export class OsTokenStore implements TokenStore {
   private keyring?: Promise<Keyring>;
+  private readonly warned = new Set<string>();
 
   constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
+
+  /** The env token for this site, if a token variable is set and its URL variable matches. */
+  private fromEnv(site: Site): string | null {
+    for (const tokenVar of [envVarFor(site.alias), 'MOODLE_TOKEN']) {
+      const token = this.env[tokenVar]?.trim();
+      if (!token) continue;
+      const urlVar = urlVarFor(tokenVar);
+      const url = this.env[urlVar]?.trim();
+      let matches = false;
+      try {
+        matches = !!url && normalizeWwwroot(url) === site.wwwroot;
+      } catch {
+        /* invalid URL: treated as no match */
+      }
+      if (matches) return token;
+      if (tokenVar !== 'MOODLE_TOKEN' || !url) this.warnOnce(tokenVar, url ? `${tokenVar} is ignored for ${site.alias}: ${urlVar} is not ${site.wwwroot}.` : `${tokenVar} is ignored: set ${urlVar} to the site URL it belongs to.`);
+    }
+    return null;
+  }
+
+  private warnOnce(key: string, message: string) {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    log('warn', message);
+  }
 
   private async entry(site: Site) {
     this.keyring ??= import('@napi-rs/keyring');
@@ -47,9 +81,9 @@ export class OsTokenStore implements TokenStore {
     return new mod.AsyncEntry(SERVICE, site.wwwroot);
   }
 
-  async get(site: Site, siteCount: number) {
-    const fromEnv = this.env[envVarFor(site.alias)] ?? (siteCount === 1 ? this.env.MOODLE_TOKEN : undefined);
-    if (fromEnv && fromEnv.trim()) return { token: fromEnv.trim(), source: 'env' as const };
+  async get(site: Site) {
+    const fromEnv = this.fromEnv(site);
+    if (fromEnv) return { token: fromEnv, source: 'env' as const };
     try {
       const token = await (await this.entry(site)).getPassword();
       return token ? { token, source: 'keychain' as const } : null;

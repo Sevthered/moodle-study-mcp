@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { configDir } from './paths.js';
@@ -21,13 +22,17 @@ export interface SitesConfig {
 
 const EMPTY: SitesConfig = { version: 1, sites: [] };
 
+/** One write chain per sites file, so concurrent add/remove calls in a process never lose an update. */
+const writeQueues = new Map<string, Promise<unknown>>();
+
 /** Exact wwwroot: https, no trailing slash (the launch signature depends on it). */
 export function normalizeWwwroot(input: string): string {
   let url: URL;
   try {
     url = new URL(input.trim());
   } catch {
-    throw new Error(`Not a valid URL: ${input}`);
+    // The input is not echoed: a mistaken paste could be a secret.
+    throw new Error('Not a valid URL. Give the site root, e.g. https://moodle.example.edu');
   }
   const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
@@ -35,6 +40,11 @@ export function normalizeWwwroot(input: string): string {
   }
   if (url.search || url.hash) throw new Error('Give the site root URL, without ?query or #fragment.');
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+}
+
+/** Suffix of a site's env vars: "2026_27" for alias "2026-27". Lossy, so upsert refuses collisions. */
+export function envSuffix(alias: string): string {
+  return alias.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
 export function aliasFor(wwwroot: string): string {
@@ -58,9 +68,22 @@ export class SiteStore {
 
   async save(config: SitesConfig): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-    await fs.rename(tmp, this.file);
+    const tmp = `${this.file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    try {
+      await fs.writeFile(tmp, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+      await fs.rename(tmp, this.file);
+    } catch (err) {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  /** Runs a read-modify-write of this file after any earlier one in this process has finished. */
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = writeQueues.get(this.file) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    writeQueues.set(this.file, run.catch(() => {}));
+    return run;
   }
 
   /** Resolves an alias (or the default site) to a configured site. */
@@ -79,12 +102,22 @@ export class SiteStore {
    * keychain item is keyed by wwwroot, so it stays valid). Refuses to point an existing alias at a
    * different wwwroot: that would drop the old site from the config and orphan its keychain item.
    */
-  async upsert(site: Site, makeDefault: boolean): Promise<SitesConfig> {
+  upsert(site: Site, makeDefault: boolean): Promise<SitesConfig> {
+    return this.exclusive(() => this.upsertNow(site, makeDefault));
+  }
+
+  private async upsertNow(site: Site, makeDefault: boolean): Promise<SitesConfig> {
     const config = await this.load();
     const clash = config.sites.find((s) => s.alias === site.alias && s.wwwroot !== site.wwwroot);
     if (clash) {
       throw new Error(
         `Alias "${site.alias}" is already used by ${clash.wwwroot}. Choose another alias, or remove that site first (remove_site ${site.alias}).`,
+      );
+    }
+    const envClash = config.sites.find((s) => s.wwwroot !== site.wwwroot && envSuffix(s.alias) === envSuffix(site.alias));
+    if (envClash) {
+      throw new Error(
+        `Alias "${site.alias}" is too close to "${envClash.alias}": both map to the environment variable MOODLE_TOKEN_${envSuffix(site.alias)}. Choose another alias.`,
       );
     }
     const replaced = config.sites.find((s) => s.wwwroot === site.wwwroot);
@@ -99,7 +132,11 @@ export class SiteStore {
     return next;
   }
 
-  async remove(alias: string): Promise<Site> {
+  remove(alias: string): Promise<Site> {
+    return this.exclusive(() => this.removeNow(alias));
+  }
+
+  private async removeNow(alias: string): Promise<Site> {
     const config = await this.load();
     const site = config.sites.find((s) => s.alias === alias);
     if (!site) throw new Error(`Unknown site "${alias}".`);

@@ -1,7 +1,6 @@
 import readline from 'node:readline';
-import { Service } from './service.js';
-import { getPublicConfig } from './moodle/public-config.js';
-import { decodeAppToken, launchUrl, newPassport } from './auth/apptoken.js';
+import { Service, otherLogins } from './service.js';
+import { decodeAppToken, isMoodleToken, launchUrl, newPassport } from './auth/apptoken.js';
 import { redact } from './redact.js';
 import { VERSION } from './server.js';
 
@@ -15,10 +14,15 @@ Usage:
   moodle-study-mcp login [--site A]     sign in through your browser (Chrome or Edge)
   moodle-study-mcp login --manual [--site A]
                                         sign in in any browser and paste the app link here
+  moodle-study-mcp login --paste [--site A]
+                                        paste a token from Moodle's Security keys page
   moodle-study-mcp status [--site A]    check the stored sign-in
   moodle-study-mcp logout [--site A]    delete the stored token from this computer
   moodle-study-mcp remove-site <A>
   moodle-study-mcp smoke [--site A]     read-only end-to-end check (prints counts only)
+
+Tokens can also come from the environment (e.g. the MCP client config): MOODLE_TOKEN with
+MOODLE_URL set to the site URL, or MOODLE_TOKEN_<ALIAS> with MOODLE_URL_<ALIAS>.
 `;
 
 export const COMMANDS = new Set(['add-site', 'sites', 'login', 'status', 'logout', 'remove-site', 'smoke', 'help', '--help', '-h', '--version', '-v']);
@@ -43,10 +47,23 @@ function readHidden(prompt: string): Promise<string> {
   });
 }
 
-export async function runCli(argv: string[], service = new Service()): Promise<number> {
+export interface CliIo {
+  out(line: string): void;
+  err(line: string): void;
+  /** Reads one line without echo. */
+  readHidden(prompt: string): Promise<string>;
+}
+
+const STDIO: CliIo = {
+  out: (line) => process.stdout.write(line + '\n'),
+  err: (line) => process.stderr.write(line + '\n'),
+  readHidden,
+};
+
+export async function runCli(argv: string[], service = new Service(), io: CliIo = STDIO): Promise<number> {
   const [cmd, ...args] = argv;
   const site = flag(args, '--site');
-  const say = (s: string) => process.stdout.write(s + '\n');
+  const say = io.out;
   try {
     switch (cmd) {
       case 'help':
@@ -73,15 +90,25 @@ export async function runCli(argv: string[], service = new Service()): Promise<n
         return 0;
       }
       case 'login': {
+        if (args.includes('--paste')) {
+          const s = await service.sites.resolve(site);
+          if (!s.loginMethods.includes('paste')) throw new Error(`${s.alias} does not support pasting a token. ${otherLogins(s)}`);
+          say(`In Moodle, open Preferences → Security keys and copy the "Moodle mobile web service" key for ${s.wwwroot}.`);
+          const token = await io.readHidden('Paste the key here (input is hidden) and press Enter: ');
+          if (!isMoodleToken(token)) throw new Error('That is not a Moodle key (expected 32 letters and digits).');
+          const r = await service.storeVerified(s, token);
+          say(`Signed in to ${r.site.alias} as ${r.info.fullname}. Token stored in the OS keychain.`);
+          return 0;
+        }
         if (args.includes('--manual')) {
           const s = await service.sites.resolve(site);
-          if (!s.loginMethods.includes('manual')) throw new Error(`${s.alias} does not support manual login.`);
-          const pc = await getPublicConfig(s.wwwroot);
+          if (!s.loginMethods.includes('manual')) throw new Error(`${s.alias} does not support manual login. ${otherLogins(s)}`);
+          const pc = await service.publicConfig(s);
           const passport = newPassport();
           say(`1. Open this address in your browser and sign in:\n\n   ${launchUrl(s.wwwroot, passport, true)}\n`);
           say('2. On the page that says the app is launching, right-click the link "Click here to launch the app" and copy the link address.');
           say('   (Your browser may also ask to open an app — cancel that.)');
-          const pasted = await readHidden('3. Paste the link here (input is hidden) and press Enter: ');
+          const pasted = await io.readHidden('3. Paste the link here (input is hidden) and press Enter: ');
           const token = decodeAppToken(pasted, [s.wwwroot, pc.wwwroot, pc.httpswwwroot ?? ''], passport);
           const r = await service.storeVerified(s, token);
           say(`Signed in to ${r.site.alias} as ${r.info.fullname}. Token stored in the OS keychain.`);
@@ -105,6 +132,10 @@ export async function runCli(argv: string[], service = new Service()): Promise<n
       case 'remove-site': {
         if (!args[0]) throw new Error('Usage: moodle-study-mcp remove-site <alias>');
         const r = await service.removeSite(args[0]);
+        if (r.tokenDeleteError) {
+          io.err(`Removed ${r.site.alias} from the site list, but its stored token could NOT be deleted from the OS keychain (${redact(r.tokenDeleteError)}). Delete the "moodle-study-mcp" item for ${r.site.wwwroot} by hand.`);
+          return 1;
+        }
         say(`Removed ${r.site.alias}${r.tokenDeleted ? ' and its stored token' : ''}.`);
         return 0;
       }
@@ -121,7 +152,7 @@ export async function runCli(argv: string[], service = new Service()): Promise<n
         return 2;
     }
   } catch (err) {
-    process.stderr.write(`Error: ${redact((err as Error).message)}\n`);
+    io.err(`Error: ${redact((err as Error).message)}`);
     return 1;
   }
 }

@@ -32,8 +32,9 @@ preset.
   URL; pasted-token and manual-capture logins exist only in the CLI or the `.mcpb` sensitive config
   field. Never print, log or commit a token or password; mask them in every log line. The tool
   never sees the user's password.
-- **Token storage.** Read order: env var (`MOODLE_TOKEN` or per-site form), then the OS keychain.
-  One item per site. No plaintext-file fallback. Windows: the keyring library cannot choose the
+- **Token storage.** Read order: env pair (`MOODLE_TOKEN_<ALIAS>` + `MOODLE_URL_<ALIAS>`, or
+  `MOODLE_TOKEN` + `MOODLE_URL`; a token is used only for the site its URL variable names), then the
+  OS keychain. One item per site. No plaintext-file fallback. Windows: the keyring library cannot choose the
   credential's persistence, so it may roam with a roaming profile — accepted for v1, documented.
 - **REST calls by POST, token in the body.** The token goes in a URL only when downloading from
   `webservice/pluginfile.php`.
@@ -59,7 +60,8 @@ preset.
   service. macOS and Windows for v1; Linux later.
 - **Login:** (1) paste a token, (2) manual `launch.php` capture, (3) automated browser capture.
   Method 3 is also an MCP tool (`login`); 1 and 2 are CLI-only. The UAB preset offers 2 and 3 (its
-  Security keys page is hidden). Excluded: `login/token.php` with a password; an OS URL handler.
+  Security keys page is hidden). Sites with `typeoflogin = 1` get 1 and 3, not 2: their `launch.php`
+  only works as the first page after a login, which only the automated browser can arrange. Excluded: `login/token.php` with a password; an OS URL handler.
 - **v1.0 tools:** `list_sites`, `list_courses`, `get_course_contents`, `get_course_item`,
   `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, `get_grades`, plus `login`,
   `auth_status`, `logout`, `add_site`, `remove_site`.
@@ -78,7 +80,7 @@ preset.
 
 - `npm run typecheck` · `npm test` (vitest; includes a headless-Chrome login against a fake Moodle +
   CAS, skipped when Chrome is absent) · `npm run build`
-- `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual]`, `status`, `logout`,
+- `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual|--paste]`, `status`, `logout`,
   `remove-site`, `smoke`). No arguments = MCP server on stdio.
 - `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged
   secret scan). Run before every push: GitHub Actions on this private repo shares a small Free-plan

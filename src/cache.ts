@@ -8,8 +8,12 @@ export class TtlCache {
     const hit = this.entries.get(key);
     if (!refresh && hit && hit.expires > this.now()) return hit.value as Promise<T>;
     const value = load();
-    this.entries.set(key, { expires: this.now() + ttlMs, value });
-    value.catch(() => this.entries.delete(key));
+    const entry = { expires: this.now() + ttlMs, value: value as Promise<unknown> };
+    this.entries.set(key, entry);
+    // Drop a failed load, but never a newer entry that replaced it meanwhile.
+    value.catch(() => {
+      if (this.entries.get(key) === entry) this.entries.delete(key);
+    });
     return value;
   }
 

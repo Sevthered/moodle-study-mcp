@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 
 const TOKEN_RE = /^[a-zA-Z0-9]{32}$/;
 
+/** Shape of a Moodle web-service token: 32 letters and digits. */
+export function isMoodleToken(value: string): boolean {
+  return TOKEN_RE.test(value);
+}
+
 export function newPassport(): string {
   return crypto.randomBytes(16).toString('hex');
 }

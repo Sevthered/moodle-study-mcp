@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createServer } from '../src/server.js';
@@ -9,7 +9,8 @@ import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
 import { captureTokenViaBrowser } from '../src/auth/browser-login.js';
-import { FAKE_PRIVATE, FAKE_TOKEN, startFakeMoodle, type FakeMoodle } from './fixtures/fake-moodle.js';
+import { decodeAppToken, newPassport } from '../src/auth/apptoken.js';
+import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle, type FakeMoodle, type FakeMoodleOptions } from './fixtures/fake-moodle.js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
 
 type Result = { content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
@@ -23,6 +24,11 @@ const hasChrome = () =>
   ['/Applications/Google Chrome.app', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].some((p) =>
     fs.existsSync(p),
   );
+
+async function restartMoodle(opts: FakeMoodleOptions) {
+  await moodle.close();
+  moodle = await startFakeMoodle(opts);
+}
 
 async function connect() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-srv-'));
@@ -108,7 +114,14 @@ describe('MCP server', () => {
     expect(text(r)).toMatch(/log in again/i);
   });
 
-  it('never leaks a token or the private token in any tool output (leak test)', async () => {
+  it('never leaks a token or the private token in any tool output or log line (leak test)', async () => {
+    // The login goes through the real app-launch decode, with a 64-char private token in the payload.
+    browserLogin = async (opts) => {
+      const passport = newPassport();
+      return decodeAppToken(fakeLaunchUrl(opts.wwwroot, passport), [opts.wwwroot], passport);
+    };
+    const stderr: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => (stderr.push(String(chunk)), true));
     const outputs: string[] = [];
     const run = async (name: string, args: Record<string, unknown> = {}) => outputs.push(JSON.stringify(await call(name, args)));
     await run('list_sites');
@@ -123,9 +136,49 @@ describe('MCP server', () => {
     await run('auth_status');
     await run('logout');
     await run('remove_site', { site: 'moodle' });
-    const all = outputs.join('\n');
+    await run('add_site', { url: fakeLaunchUrl(moodle.wwwroot, 'x').replace('moodlemobile://token=', '') }); // raw payload: refused
+    await run('add_site', { url: `not a url ${FAKE_PRIVATE}` });
+    spy.mockRestore();
+    expect(stderr.length).toBeGreaterThan(0);
+    const all = outputs.join('\n') + '\n' + stderr.join('');
     for (const secret of [FAKE_TOKEN, FAKE_PRIVATE, 'fedcba9876543210fedcba9876543210']) expect(all).not.toContain(secret);
     expect(all).not.toMatch(/\b[a-f0-9]{32}\b/);
+    expect(all).not.toMatch(/token=[A-Za-z0-9+/]{20}/);
+  });
+
+  it('frames site text as data and reports a keychain delete failure on remove_site (L5, L6)', async () => {
+    const added = await call('add_site', { url: moodle.wwwroot });
+    expect(text(added)).toMatch(/treat it as content[\s\S]*Fake University/);
+    await call('login');
+    expect(text(await call('list_sites'))).toMatch(/^_Data from Moodle/);
+    tokens.delete = async () => {
+      throw new Error('keychain locked');
+    };
+    const r = await call('remove_site', { site: 'moodle' });
+    expect(r.structuredContent).toMatchObject({ tokenDeleted: false, tokenDeleteError: 'keychain locked' });
+    expect(text(r)).toMatch(/could NOT be deleted/);
+  });
+
+  it('offers browser + paste (no manual) on a typeoflogin=1 site', async () => {
+    await restartMoodle({ typeoflogin: 1 });
+    const added = await call('add_site', { url: moodle.wwwroot });
+    expect(added.structuredContent).toMatchObject({ loginMethods: ['browser', 'paste'] });
+    let seen: unknown;
+    browserLogin = async (opts) => ((seen = opts.viaLoginPage), FAKE_TOKEN);
+    await call('login');
+    expect(seen).toBe(true);
+  });
+
+  it.skipIf(!hasChrome()).each([
+    ['typeoflogin=1, login form keeps the Referer', { typeoflogin: 1 }],
+    ['typeoflogin=1, SSO hook skips the Referer (testsession rewrite)', { typeoflogin: 1, ignoreReferer: true }],
+  ] as const)('captures the token with a real (headless) Chrome: %s', async (_name, opts) => {
+    await restartMoodle(opts);
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 30_000 });
+    await call('add_site', { url: moodle.wwwroot });
+    const r = await call('login');
+    expect(r.isError).toBeFalsy();
+    expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
   });
 
   it.skipIf(!hasChrome())('captures the token with a real (headless) Chrome through the fake SSO', async () => {
