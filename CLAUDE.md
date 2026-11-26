@@ -1,53 +1,78 @@
-# moodle-student-mcp
+# moodle-study-mcp
 
 Local, **read-only** MCP server that connects an MCP client to a student's Moodle. Works with any
 Moodle site that has the mobile web service enabled; the login method is chosen from `typeoflogin` in
 `tool_mobile_get_public_config`. UAB (e-aules, one site per academic year, CAS SSO) is the first
-preset. Working name — the final name is decided after the trademark review.
+preset.
 
 ## Status
 
-**Design phase. No code yet.** Language, MCP SDK, packaging and token storage are **pending
-research** — do not pick them from memory. If `wiki/` exists (maintainer's private notes, not in
-git), start at `wiki/hot.md`.
+**Design decided, no code yet.** Next: the walking-skeleton milestone (below). If `wiki/` exists
+(maintainer's private notes, not in git), start at `wiki/hot.md`.
+
+## Stack
+
+- TypeScript, Node ≥ 20 (Claude Desktop's built-in Node is 24). MCP SDK **v2**
+  (`@modelcontextprotocol/server`) — read https://ts.sdk.modelcontextprotocol.io/v2/ before writing
+  server code; do not use v1 (`@modelcontextprotocol/sdk`) examples.
+- `playwright-core` driving the user's installed Chrome/Edge with a temporary profile; token capture
+  by a CDP `Fetch` hook at Response stage on the site origin (never `page.route` — it misses
+  redirects inside the login chain).
+- `@napi-rs/keyring` for the OS credential store. vitest for tests.
+- Ships as a `.mcpb` bundle (GitHub Releases) and an npm package (`npx moodle-study-mcp`).
 
 ## Rules
 
-- **Research first.** Before any design or stack decision, survey prior art: what other projects do,
-  what they use, which constraints they hit and how they solved them. Mark findings verified vs
-  assumed.
-- **Read-only.** Never implement or call a Moodle function that writes (submissions, forum posts,
-  messages, grades, preferences). The mobile-service token *can* write, so read-only is enforced by
-  a hard-coded allow-list of functions in the HTTP client — tool annotations are only hints.
-- **Secrets.** Never ask for, print, log or commit a token or password. The tool never sees the
-  user's password. Tokens go to the OS credential store (exact mechanism pending research); mask them
-  in every log line.
+- **Research first.** Before any new design or stack decision, survey prior art and constraints.
+  Mark findings verified vs assumed.
+- **Read-only.** Never implement or call a Moodle function that writes. The mobile-service token
+  *can* write, so read-only is enforced by a hard-coded allow-list of functions in the HTTP client —
+  tool annotations are only hints.
+- **Secrets never pass through the chat.** No tool accepts or returns a token or `moodlemobile://`
+  URL; pasted-token and manual-capture logins exist only in the CLI or the `.mcpb` sensitive config
+  field. Never print, log or commit a token or password; mask them in every log line. The tool
+  never sees the user's password.
+- **Token storage.** Read order: env var (`MOODLE_TOKEN` or per-site form), then the OS keychain.
+  One item per site. Windows: local-machine persistence. No plaintext-file fallback.
 - **REST calls by POST, token in the body.** The token goes in a URL only when downloading from
   `webservice/pluginfile.php`.
-- **Be gentle with the server.** Cache, low concurrency, exponential backoff, download size caps.
+- **Be gentle with the server.** In-memory cache only (site info + courses 30 min, contents +
+  assignments 10 min, deadlines + grades 5 min), ≤ 2 concurrent requests per site, ~1 req/s,
+  backoff with jitter on 429/5xx (max 3 tries, honour `Retry-After`). On `invalidtoken` /
+  `accessexception`: stop that site and ask the user to log in again — never retry.
+- **Personal data.** Each tool returns only allow-listed fields. Never call participant or
+  enrolled-user functions; never return emails, user IDs, pictures or `userprivateaccesskey`. Teacher
+  names are allowed; classmates' names are not. Wrap course text as data, not instructions.
 - **stdout is the MCP protocol** (stdio transport). Logs go to stderr.
-- **Several sites.** A student may have one site per academic year; every tool accepts an optional
-  `site`.
+- **Several sites.** Sites live in a non-secret config file with aliases and a default; every tool
+  accepts an optional `site`; one site per call.
 - **Anonymised fixtures only.** No real names, emails, user IDs, course content or tokens in tests.
 - **This repo will be public.** Never commit spike output, institution-specific findings,
   correspondence, or anything from `wiki/`. Public `docs/` is written last.
 - **English everywhere** — replies to the user, code, docs, commits, issues. Spanish or Catalan
   source material is input to translate, never a cue to switch language.
 
-## Decided scope
+## Scope
 
-- **Runs locally over stdio.** Keep the transport layer thin so a self-hosted HTTP transport can be
-  added later. No hosted service.
-- **Platforms:** macOS and Windows for v1. Linux is a later tier.
-- **Login methods in v1:** (1) paste a token from Security keys (`/user/managetoken.php`);
-  (2) manual `launch.php` capture of the `moodlemobile://token=…` redirect; (3) automated capture by
-  driving the user's installed browser. **Excluded:** `login/token.php` with username + password, and
-  registering an OS `moodlemobile://` handler.
-- **v1.0 — core study loop:** whoami/sites, list courses, course contents, upcoming deadlines,
-  assignments + submission status, grades.
-- **v1.1 — files:** list resources, download, text extraction. Forums and quizzes later.
-- **License:** MIT.
+- Runs locally over stdio; keep the transport layer thin so HTTP can be added later. No hosted
+  service. macOS and Windows for v1; Linux later.
+- **Login:** (1) paste a token, (2) manual `launch.php` capture, (3) automated browser capture.
+  Method 3 is also an MCP tool (`login`); 1 and 2 are CLI-only. The UAB preset offers 2 and 3 (its
+  Security keys page is hidden). Excluded: `login/token.php` with a password; an OS URL handler.
+- **v1.0 tools:** `list_sites`, `list_courses`, `get_course_contents`, `get_course_item`,
+  `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, `get_grades`, plus `login`,
+  `auth_status`, `logout`, `add_site`, `remove_site`.
+- **v1.1 — files:** `read_file` (paged extracted text, size cap), `download_file` (one file to a
+  configured folder, size cap, no bulk mode). Forums and quizzes later.
+- **First milestone — walking skeleton:** HTTP client (allow-list, redaction, backoff), site config
+  + keychain, `login` tool + CLI, `list_sites`, `list_courses`, packaged as `.mcpb` and installed in
+  Claude Desktop on macOS, Windows build in CI.
+- **Tests/CI:** unit tests with anonymised fixtures; login tested against a fake Moodle + CAS server;
+  a no-token-in-output test over every tool; local `smoke` against a real site before releases.
+  GitHub Actions: Ubuntu on push, macOS + Windows on PRs and releases.
+- **License:** MIT. README carries Moodle's trademark attribution line and a non-affiliation line;
+  no logos.
 
 ## Commands
 
-None yet. Added once the stack is chosen.
+None yet. Added with the scaffold.
