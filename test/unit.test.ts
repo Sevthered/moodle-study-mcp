@@ -13,6 +13,7 @@ import { Limiter } from '../src/moodle/limiter.js';
 import { SiteStore, aliasFor, normalizeWwwroot } from '../src/config/sites.js';
 import { currentAcademicYear, isAcademicYear } from '../src/presets.js';
 import { envVarFor, OsTokenStore } from '../src/auth/token-store.js';
+import { removeProfile, sweepStaleProfiles } from '../src/auth/browser-login.js';
 import { FAKE_TOKEN, startFakeMoodle } from './fixtures/fake-moodle.js';
 
 const noWait = () => new Limiter(2, 0);
@@ -192,6 +193,73 @@ describe('sites and presets', () => {
     await store.remove('a');
     expect((await store.resolve()).alias).toBe('b');
     expect(fs.statSync(path.join(dir, 'sites.json')).mode & 0o777).toBe(process.platform === 'win32' ? expect.any(Number) : 0o600);
+  });
+  it('moves the default when the default site is re-added under a new alias (M2)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
+    const store = new SiteStore(path.join(dir, 'sites.json'));
+    const base = { sitename: 's', typeoflogin: 2, loginMethods: ['browser' as const], addedAt: '' };
+    await store.upsert({ ...base, alias: '2026-27', wwwroot: 'https://a.example/2026-27' }, false);
+    await store.upsert({ ...base, alias: 'other', wwwroot: 'https://b.example' }, false);
+    const next = await store.upsert({ ...base, alias: 'current', wwwroot: 'https://a.example/2026-27' }, false);
+    expect(next.defaultSite).toBe('current');
+    expect(next.sites.map((s) => s.alias).sort()).toEqual(['current', 'other']);
+    expect((await store.resolve()).alias).toBe('current');
+    // Renaming a non-default site leaves the default alone.
+    const again = await store.upsert({ ...base, alias: 'b2', wwwroot: 'https://b.example' }, false);
+    expect(again.defaultSite).toBe('current');
+  });
+  it('refuses to point an existing alias at a different wwwroot (M2: would orphan a keychain item)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
+    const store = new SiteStore(path.join(dir, 'sites.json'));
+    const base = { sitename: 's', typeoflogin: 2, loginMethods: ['browser' as const], addedAt: '' };
+    await store.upsert({ ...base, alias: 'x', wwwroot: 'https://a.example' }, false);
+    await expect(store.upsert({ ...base, alias: 'x', wwwroot: 'https://b.example' }, false)).rejects.toThrow(/already used by https:\/\/a\.example/);
+    const config = await store.load();
+    expect(config.sites).toEqual([expect.objectContaining({ alias: 'x', wwwroot: 'https://a.example' })]);
+    // Same alias, same wwwroot is a refresh, not a clash.
+    await store.upsert({ ...base, sitename: 'renamed', alias: 'x', wwwroot: 'https://a.example' }, false);
+    expect((await store.resolve('x')).sitename).toBe('renamed');
+  });
+});
+
+describe('browser profile cleanup (M4)', () => {
+  it('never throws when the profile cannot be removed', () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return; // chmod does not block root / Windows
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-prof-'));
+    const locked = path.join(dir, 'locked');
+    fs.mkdirSync(locked);
+    fs.writeFileSync(path.join(locked, 'Cookies'), 'x');
+    fs.chmodSync(locked, 0o500);
+    try {
+      expect(removeProfile(dir)).toBe(false);
+      expect(fs.existsSync(dir)).toBe(true);
+    } finally {
+      fs.chmodSync(locked, 0o700);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('removes a profile, and a missing one is not an error', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-prof-'));
+    fs.writeFileSync(path.join(dir, 'Cookies'), 'x');
+    expect(removeProfile(dir)).toBe(true);
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(removeProfile(dir)).toBe(true);
+  });
+  it('sweeps only stale leftover login profiles', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-sweep-'));
+    const stale = path.join(tmp, 'moodle-study-login-old');
+    const fresh = path.join(tmp, 'moodle-study-login-new');
+    const unrelated = path.join(tmp, 'something-else');
+    for (const d of [stale, fresh, unrelated]) fs.mkdirSync(d);
+    const now = Date.now();
+    const old = new Date(now - 7 * 60 * 60_000);
+    fs.utimesSync(stale, old, old);
+    fs.utimesSync(unrelated, old, old);
+    sweepStaleProfiles(tmp, now);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
+    expect(fs.existsSync(unrelated)).toBe(true);
+    fs.rmSync(tmp, { recursive: true, force: true });
   });
 });
 

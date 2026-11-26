@@ -16,6 +16,42 @@ export interface BrowserLoginOptions {
 }
 
 const APP_LAUNCH = /^[a-z][a-z0-9+.-]*:\/\/token=/i;
+const PROFILE_PREFIX = 'moodle-study-login-';
+/** Leftover profiles older than this are swept on the next login (a live login lasts ≤ timeoutMs). */
+const STALE_PROFILE_MS = 6 * 60 * 60_000;
+
+/**
+ * Deletes a throwaway browser profile. Never throws: a cleanup failure must not replace the login
+ * result. Retries because Chrome child processes (notably on Windows) release file locks late.
+ * Returns false when the directory could not be removed.
+ */
+export function removeProfile(dir: string): boolean {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    return true;
+  } catch (err) {
+    log('warn', `login: could not delete the temporary browser profile ${path.basename(dir)} in the temp folder (${(err as NodeJS.ErrnoException).code ?? 'error'}); it will be retried on the next login`);
+    return false;
+  }
+}
+
+/** Removes profiles left behind by an earlier login that was killed or failed to clean up. */
+export function sweepStaleProfiles(tmp = os.tmpdir(), now = Date.now()): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(tmp).filter((n) => n.startsWith(PROFILE_PREFIX));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const dir = path.join(tmp, name);
+    try {
+      if (now - fs.statSync(dir).mtimeMs > STALE_PROFILE_MS) removeProfile(dir);
+    } catch {
+      /* vanished or unreadable: not ours to worry about */
+    }
+  }
+}
 
 /**
  * Opens the user's installed Chrome (or Edge) with a throwaway profile at launch.php, lets the
@@ -28,7 +64,8 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
   const origin = new URL(opts.wwwroot).origin;
   const passport = newPassport();
   const timeoutMs = opts.timeoutMs ?? 5 * 60_000;
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'moodle-study-login-'));
+  sweepStaleProfiles();
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
 
   const launch = async (channel: string) =>
     chromium.launchPersistentContext(profile, {
@@ -45,7 +82,7 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     try {
       context = await launch('msedge');
     } catch {
-      fs.rmSync(profile, { recursive: true, force: true });
+      removeProfile(profile);
       throw new Error(
         `Could not start Google Chrome or Microsoft Edge (${redact((chromeErr as Error).message.split('\n')[0] ?? '')}). ` +
           'Install one of them, or use the manual login: run "moodle-study-mcp login --manual" in a terminal.',
@@ -87,6 +124,6 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     return decodeAppToken(location, [opts.wwwroot, ...(opts.altWwwroots ?? [])], passport);
   } finally {
     await context.close().catch(() => {});
-    fs.rmSync(profile, { recursive: true, force: true });
+    removeProfile(profile);
   }
 }

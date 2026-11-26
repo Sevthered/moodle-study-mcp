@@ -74,13 +74,26 @@ export class SiteStore {
     return site;
   }
 
+  /**
+   * Adds a site, or replaces the entry with the same wwwroot (which may rename its alias; the
+   * keychain item is keyed by wwwroot, so it stays valid). Refuses to point an existing alias at a
+   * different wwwroot: that would drop the old site from the config and orphan its keychain item.
+   */
   async upsert(site: Site, makeDefault: boolean): Promise<SitesConfig> {
     const config = await this.load();
-    const others = config.sites.filter((s) => s.alias !== site.alias && s.wwwroot !== site.wwwroot);
+    const clash = config.sites.find((s) => s.alias === site.alias && s.wwwroot !== site.wwwroot);
+    if (clash) {
+      throw new Error(
+        `Alias "${site.alias}" is already used by ${clash.wwwroot}. Choose another alias, or remove that site first (remove_site ${site.alias}).`,
+      );
+    }
+    const replaced = config.sites.find((s) => s.wwwroot === site.wwwroot);
+    const others = config.sites.filter((s) => s.wwwroot !== site.wwwroot);
+    const defaultWasReplaced = replaced !== undefined && config.defaultSite === replaced.alias;
     const next: SitesConfig = {
       ...config,
       sites: [...others, site],
-      defaultSite: makeDefault || !config.defaultSite ? site.alias : config.defaultSite,
+      defaultSite: makeDefault || defaultWasReplaced || !config.defaultSite ? site.alias : config.defaultSite,
     };
     await this.save(next);
     return next;
