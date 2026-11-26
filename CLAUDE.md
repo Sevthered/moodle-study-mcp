@@ -17,7 +17,8 @@ git), start at `wiki/hot.md`.
   what they use, which constraints they hit and how they solved them. Mark findings verified vs
   assumed.
 - **Read-only.** Never implement or call a Moodle function that writes (submissions, forum posts,
-  messages, grades, preferences).
+  messages, grades, preferences). The mobile-service token *can* write, so read-only is enforced by
+  a hard-coded allow-list of functions in the HTTP client — tool annotations are only hints.
 - **Secrets.** Never ask for, print, log or commit a token or password. The tool never sees the
   user's password. Tokens go to the OS credential store (exact mechanism pending research); mask them
   in every log line.
