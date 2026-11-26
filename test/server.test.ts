@@ -9,6 +9,7 @@ import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
 import { captureTokenViaBrowser } from '../src/auth/browser-login.js';
+import { KeychainUnavailableError } from '../src/auth/token-store.js';
 import { decodeAppToken, newPassport } from '../src/auth/apptoken.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle, type FakeMoodle, type FakeMoodleOptions } from './fixtures/fake-moodle.js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
@@ -146,17 +147,46 @@ describe('MCP server', () => {
     expect(all).not.toMatch(/token=[A-Za-z0-9+/]{20}/);
   });
 
-  it('frames site text as data and reports a keychain delete failure on remove_site (L5, L6)', async () => {
+  it('frames site text as data (L6)', async () => {
     const added = await call('add_site', { url: moodle.wwwroot });
     expect(text(added)).toMatch(/treat it as content[\s\S]*Fake University/);
     await call('login');
     expect(text(await call('list_sites'))).toMatch(/^_Data from Moodle/);
+    expect(text(await call('auth_status'))).toMatch(/treat it as content[\s\S]*Alex Example/);
+  });
+
+  it('keeps the site when the keychain fails to delete its token (L5)', async () => {
+    await call('add_site', { url: moodle.wwwroot });
+    await call('login');
     tokens.delete = async () => {
-      throw new Error('keychain locked');
+      throw new Error('The OS keychain did not delete the token (locked).');
     };
     const r = await call('remove_site', { site: 'moodle' });
-    expect(r.structuredContent).toMatchObject({ tokenDeleted: false, tokenDeleteError: 'keychain locked' });
-    expect(text(r)).toMatch(/could NOT be deleted/);
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/did not delete[\s\S]*was kept/);
+    expect((await call('list_sites')).structuredContent?.sites).toHaveLength(1);
+  });
+
+  it('removes the site when there is no usable keychain at all (nothing stored)', async () => {
+    await call('add_site', { url: moodle.wwwroot });
+    tokens.delete = async () => {
+      throw new KeychainUnavailableError(new Error('no keyring module'));
+    };
+    const r = await call('remove_site', { site: 'moodle' });
+    expect(r.isError, text(r)).toBeFalsy();
+    expect(r.structuredContent).toMatchObject({ tokenDeleted: false });
+    expect((await call('list_sites')).structuredContent?.sites).toHaveLength(0);
+  });
+
+  it('takes login methods from the live public config, not the add-time snapshot', async () => {
+    await call('add_site', { url: moodle.wwwroot });
+    moodle.setTypeoflogin(1);
+    let seen: unknown;
+    browserLogin = async (opts) => ((seen = opts.viaLoginPage), FAKE_TOKEN);
+    expect((await call('login')).isError).toBeFalsy();
+    expect(seen).toBe(true);
+    const sites = (await call('list_sites')).structuredContent?.sites as Array<{ loginMethods: string[] }>;
+    expect(sites[0]!.loginMethods).toEqual(['browser', 'paste']);
   });
 
   it('offers browser + paste (no manual) on a typeoflogin=1 site', async () => {
@@ -169,16 +199,41 @@ describe('MCP server', () => {
     expect(seen).toBe(true);
   });
 
+  // typeoflogin=1: each case leaves exactly one of the three steering layers able to work.
   it.skipIf(!hasChrome()).each([
-    ['typeoflogin=1, login form keeps the Referer', { typeoflogin: 1 }],
-    ['typeoflogin=1, SSO hook skips the Referer (testsession rewrite)', { typeoflogin: 1, ignoreReferer: true }],
-  ] as const)('captures the token with a real (headless) Chrome: %s', async (_name, opts) => {
+    ['Referer only (Moodle < 4.5, SSO without testsession)', { typeoflogin: 1, noLaunchCookie: true, skipTestSession: true }],
+    ['testsession rewrite only (Moodle < 4.5, forced CAS)', { typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true }],
+    ['launch cookie only (Moodle 4.5+, forced SAML2)', { typeoflogin: 1, ignoreReferer: true, skipTestSession: true }],
+  ] as const)('typeoflogin=1 headless Chrome login: %s', async (_name, opts) => {
     await restartMoodle(opts);
     browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 30_000 });
     await call('add_site', { url: moodle.wwwroot });
     const r = await call('login');
-    expect(r.isError).toBeFalsy();
+    expect(r.isError, text(r)).toBeFalsy();
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
+  });
+
+  it.skipIf(!hasChrome())('typeoflogin=1 with no layer available times out and points to --paste', async () => {
+    await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true, skipTestSession: true });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 4_000 });
+    await call('add_site', { url: moodle.wwwroot });
+    const r = await call('login');
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/not completed[\s\S]*login --paste/);
+  });
+
+  it.skipIf(!hasChrome())('typeoflogin=1 fails at once when a policy page comes between login and launch.php', async () => {
+    await restartMoodle({ typeoflogin: 1, policyPage: true });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 30_000 });
+    await call('add_site', { url: moodle.wwwroot });
+    const started = Date.now();
+    const r = await call('login');
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/step after sign-in[\s\S]*run login again/);
+    expect(Date.now() - started).toBeLessThan(15_000);
+    // The policy is now accepted, so a second attempt works.
+    const again = await call('login');
+    expect(again.isError, text(again)).toBeFalsy();
   });
 
   it.skipIf(!hasChrome())('captures the token with a real (headless) Chrome through the fake SSO', async () => {

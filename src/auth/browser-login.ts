@@ -59,6 +59,16 @@ export function sweepStaleProfiles(tmp = os.tmpdir(), now = Date.now()): void {
   }
 }
 
+/** True for `<wwwroot>/admin/tool/mobile/launch.php` (any query). */
+export function isLaunchPhpUrl(url: string, wwwroot: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.origin + u.pathname === `${wwwroot}/admin/tool/mobile/launch.php`;
+  } catch {
+    return false;
+  }
+}
+
 /** True for Moodle's post-login `login/index.php?testsession=<id>` hop, which redirects to wantsurl. */
 export function isTestSessionUrl(url: string, wwwroot: string): boolean {
   try {
@@ -76,9 +86,14 @@ export function isTestSessionUrl(url: string, wwwroot: string): boolean {
  * redirect chain. The password never touches this process; the token is never logged.
  *
  * For `typeoflogin = 1` sites (`viaLoginPage`), launch.php only works as the first page after a
- * login, so the browser opens login/index.php with launch.php as Referer (Moodle stores a local
- * Referer as wantsurl), and the post-login `testsession` redirect is pointed at launch.php
- * (covers SSO hooks that redirect before the Referer is read).
+ * login, so three independent layers steer the post-login redirect there:
+ *  1. launch.php is fetched once in the background first: Moodle 4.5+ sets a `tool_mobile_launch`
+ *     cookie before refusing, and its after-login hook then sets wantsurl to launch.php for any
+ *     auth plugin (SAML2 and OIDC included);
+ *  2. login/index.php is opened with launch.php as Referer (Moodle keeps a local Referer as wantsurl);
+ *  3. the post-login `testsession` redirect is pointed at launch.php (forced SSO on Moodle < 4.5).
+ * If Moodle shows a page between login and launch.php (site policy, password change), that page
+ * clears justloggedin and launch.php answers with an error page; the login then fails at once.
  */
 export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise<string> {
   const { chromium } = await import('playwright-core');
@@ -117,6 +132,9 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${origin}/*`, resourceType: 'Document', requestStage: 'Response' }] });
 
     const launchAddress = launchUrl(opts.wwwroot, passport);
+    const pasteHint = opts.viaLoginPage
+      ? ' If this keeps happening, sign in with a token instead: run "moodle-study-mcp login --paste" in a terminal.'
+      : '';
     const captured = new Promise<string>((resolve, reject) => {
       cdp.on('Fetch.requestPaused', async (event) => {
         const headers = event.responseHeaders ?? [];
@@ -133,18 +151,35 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
             .catch(() => cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => {}));
         } else {
           await cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => {});
+          if (opts.viaLoginPage && status === 200 && isLaunchPhpUrl(event.request.url, opts.wwwroot)) {
+            // Only an error page comes back as 200 here: a step after sign-in cleared justloggedin.
+            reject(
+              new Error(
+                'Moodle showed a step after sign-in (for example a site policy or a password change), so it would not hand over the app sign-in. ' +
+                  'Finish that step in the browser if it is still open, then run login again.' +
+                  pasteHint,
+              ),
+            );
+          }
         }
       });
       // HTML variant (iOS user agent or confirmed=1): the page clicks a #launchapp link.
       page.on('request', (req) => {
         if (APP_LAUNCH.test(req.url())) resolve(req.url());
       });
-      context.on('close', () => reject(new Error('The browser was closed before the login finished.')));
-      const timer = setTimeout(() => reject(new Error(`Login not completed within ${Math.round(timeoutMs / 60_000)} minutes.`)), timeoutMs);
+      context.on('close', () => reject(new Error(`The browser was closed before the login finished.${pasteHint}`)));
+      const timer = setTimeout(() => reject(new Error(`Login not completed within ${Math.round(timeoutMs / 60_000)} minutes.${pasteHint}`)), timeoutMs);
       timer.unref();
       opts.signal?.addEventListener('abort', () => reject(new Error('Login cancelled.')), { once: true });
     });
 
+    if (opts.viaLoginPage) {
+      // Layer 1: shares the context's cookie jar; the page itself never shows the error.
+      await context.request.get(launchAddress, { maxRedirects: 0, failOnStatusCode: false, timeout: 30_000 }).then(
+        (r) => r.dispose(),
+        () => {},
+      );
+    }
     const start = opts.viaLoginPage
       ? page.goto(`${opts.wwwroot}/login/index.php`, { timeout: 0, referer: launchAddress })
       : page.goto(launchAddress, { timeout: 0 });

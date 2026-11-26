@@ -21,8 +21,10 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
 grep -q '"serverInfo":{"name":"moodle-study-mcp"' "$TMP/out.json"
 
 step "no secrets or personal data staged"
-if git diff --cached -U0 | grep -E '^\+' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE' | grep -q -E '\b[a-f0-9]{32}\b'; then
-  echo "staged diff contains a 32-hex string — possible token"; exit 1
+# Tokens are 32 letters/digits, private tokens 64. Known fixture values are allowed.
+ADDED=$(git diff --cached -U0 -- . ':(exclude)package-lock.json' | grep -E '^\+' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE' || true)
+if printf '%s\n' "$ADDED" | grep -q -E '(^|[^A-Za-z0-9])[A-Za-z0-9]{32,}([^A-Za-z0-9]|$)'; then
+  echo "staged diff contains a run of 32+ letters/digits — possible token"; exit 1
 fi
 
 printf '\nALL GATES PASSED (Windows bundle check not run locally)\n'

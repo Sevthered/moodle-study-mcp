@@ -34,7 +34,7 @@ function refuseSecrets(args: Record<string, unknown>): ToolResult | null {
             type: 'text',
             text:
               'Refused: that looks like a Moodle token or app-launch URL. Secrets must never pass through the chat — ' +
-              'they would be stored in the conversation. Use the login tool, or run "moodle-study-mcp login --manual" in a terminal.',
+              'they would be stored in the conversation. Use the login tool, or sign in from a terminal (run "moodle-study-mcp help").',
           },
         ],
         isError: true,
@@ -182,17 +182,14 @@ export function createServer(service = new Service()): McpServer {
       title: 'Remove a Moodle site',
       description: 'Removes a configured site and deletes its stored token from this computer.',
       inputSchema: z.object({ site: z.string().max(64) }),
-      outputSchema: z.object({ alias: z.string(), tokenDeleted: z.boolean(), tokenDeleteError: z.string().nullable() }),
+      outputSchema: z.object({ alias: z.string(), tokenDeleted: z.boolean() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(args, async () => {
         const r = await service.removeSite(args.site);
-        const error = r.tokenDeleteError ? redact(r.tokenDeleteError) : null;
-        const text = error
-          ? `Removed ${r.site.alias} from the site list, but its stored token could NOT be deleted from the OS keychain (${error}). Delete the "moodle-study-mcp" item for ${r.site.wwwroot} by hand.`
-          : `Removed ${r.site.alias}${r.tokenDeleted ? ' and deleted its stored token' : ''}.`;
-        return { content: [{ type: 'text', text }], structuredContent: { alias: r.site.alias, tokenDeleted: r.tokenDeleted, tokenDeleteError: error } };
+        const text = `Removed ${r.site.alias}${r.tokenDeleted ? ' and deleted its stored token' : ''}.`;
+        return { content: [{ type: 'text', text }], structuredContent: { alias: r.site.alias, tokenDeleted: r.tokenDeleted } };
       }),
   );
 
@@ -233,7 +230,7 @@ export function createServer(service = new Service()): McpServer {
         const r = await service.authStatus(args.site);
         const out = { site: r.site.alias, signedIn: r.signedIn, tokenSource: r.source, signedInAs: r.info?.fullname ?? null, error: r.error ? redact(r.error) : null };
         const text = r.signedIn
-          ? `${r.site.alias}: signed in as ${out.signedInAs} (token from ${r.source}).`
+          ? `${r.site.alias}: signed in (token from ${r.source}).\n${DATA_NOTE}\nSigned in as: ${out.signedInAs}`
           : `${r.site.alias}: not signed in${out.error ? ` — ${out.error}` : ''}. Use login.`;
         return { content: [{ type: 'text', text }], structuredContent: out };
       }),

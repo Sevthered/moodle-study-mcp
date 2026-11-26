@@ -90,12 +90,14 @@ describe('CLI login', () => {
 });
 
 describe('CLI remove-site', () => {
-  it('reports a keychain delete failure with a non-zero exit (review L5)', async () => {
+  it('reports a keychain delete failure, keeps the site, exits non-zero (review L5)', async () => {
     const t = await setup();
     t.tokens.delete = async () => {
-      throw new Error('keychain locked');
+      throw new Error('The OS keychain did not delete the token (locked).');
     };
     expect(await t.cli('remove-site', 'moodle')).toBe(1);
-    expect(t.err.join('\n')).toMatch(/could NOT be deleted.*keychain locked/);
+    expect(t.err.join('\n')).toMatch(/did not delete.*moodle was kept/);
+    expect(await t.cli('sites')).toBe(0);
+    expect(t.out.join('\n')).toMatch(/moodle/);
   });
 });

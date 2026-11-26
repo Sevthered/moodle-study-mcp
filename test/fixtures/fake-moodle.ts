@@ -22,6 +22,12 @@ export interface FakeMoodleOptions {
   typeoflogin?: number;
   /** Model an SSO hook that redirects before login/index.php reads the Referer (forced CAS). */
   ignoreReferer?: boolean;
+  /** Model an SSO plugin that completes login without the testsession hop (SAML2, OIDC). */
+  skipTestSession?: boolean;
+  /** Model Moodle < 4.5: no tool_mobile_launch cookie and no after-login hook. */
+  noLaunchCookie?: boolean;
+  /** Model a site policy page that require_login shows after the first login. */
+  policyPage?: boolean;
 }
 
 export interface FakeMoodle {
@@ -30,6 +36,7 @@ export interface FakeMoodle {
   /** Next N REST calls answer with this HTTP status (then normal). */
   failNext(status: number, count: number, retryAfter?: string): void;
   revokeToken(): void;
+  setTypeoflogin(value: number): void;
   close(): Promise<void>;
 }
 
@@ -39,7 +46,8 @@ const COURSES = [
 ];
 
 export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<FakeMoodle> {
-  const typeoflogin = opts.typeoflogin ?? 2;
+  let typeoflogin = opts.typeoflogin ?? 2;
+  let policyAccepted = false; // Server-side in Moodle: survives the throwaway browser profile.
   const calls: FakeMoodle['calls'] = [];
   let fail: { status: number; count: number; retryAfter?: string } | null = null;
   let tokenValid = true;
@@ -78,13 +86,20 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
     }
 
     if (p === '/admin/tool/mobile/launch.php') {
+      const self = encodeURIComponent(url.pathname + url.search);
+      // Moodle 4.5+: remember the launch in a cookie before any check.
+      const launchCookie = opts.noLaunchCookie ? [] : [`tool_mobile_launch=${self}; Path=/`];
       // Moodle checks typeoflogin before require_login: on 1 it throws unless the user just logged in.
       if (typeoflogin === 1 && !/just=1/.test(cookies)) {
-        res.writeHead(200, { 'content-type': 'text/html' });
+        res.writeHead(200, { 'content-type': 'text/html', 'Set-Cookie': launchCookie });
         return res.end('<p>error/pluginnotenabledorconfigured</p>');
       }
       if (!/sess=ok/.test(cookies)) {
-        res.writeHead(303, { Location: `${wwwroot}/login/index.php`, 'Set-Cookie': `wants=${encodeURIComponent(url.pathname + url.search)}; Path=/` });
+        res.writeHead(303, { Location: `${wwwroot}/login/index.php`, 'Set-Cookie': [...launchCookie, `wants=${self}; Path=/`] });
+        return res.end();
+      }
+      if (opts.policyPage && !policyAccepted) {
+        res.writeHead(303, { Location: `${wwwroot}/policy/` });
         return res.end();
       }
       res.writeHead(302, { Location: fakeLaunchUrl(wwwroot, url.searchParams.get('passport') ?? '') });
@@ -92,7 +107,19 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
     }
     if (p === '/login/index.php' && url.searchParams.get('ticket')) {
       const cookie = ['sess=ok; Path=/; HttpOnly', ...(typeoflogin === 1 ? ['just=1; Path=/'] : [])];
-      res.writeHead(303, { 'Set-Cookie': cookie, Location: `${wwwroot}/login/index.php?testsession=4242` });
+      // tool_mobile's after_login_completed hook: a launch cookie becomes wantsurl.
+      const launch = /tool_mobile_launch=([^;]+)/.exec(cookies)?.[1];
+      let wants = /wants=([^;]+)/.exec(cookies)?.[1];
+      if (launch) {
+        wants = launch;
+        cookie.push(`wants=${launch}; Path=/`);
+      }
+      const next = opts.skipTestSession
+        ? wants
+          ? `http://${req.headers.host}${decodeURIComponent(wants)}`
+          : `${wwwroot}/my/`
+        : `${wwwroot}/login/index.php?testsession=4242`;
+      res.writeHead(303, { 'Set-Cookie': cookie, Location: next });
       return res.end();
     }
     if (p === '/login/index.php' && url.searchParams.get('testsession')) {
@@ -110,6 +137,13 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
       }
       res.writeHead(302, headers);
       return res.end();
+    }
+    if (p === '/policy/') {
+      // A rendered page: clears justloggedin, then returns to wantsurl once accepted.
+      const wants = decodeURIComponent(/wants=([^;]+)/.exec(cookies)?.[1] ?? '/my/');
+      policyAccepted = true;
+      res.writeHead(200, { 'content-type': 'text/html', 'Set-Cookie': 'just=; Path=/; Max-Age=0' });
+      return res.end(`<p>Site policy</p><script>setTimeout(()=>location.href='http://${req.headers.host}${wants}',100)</script>`);
     }
     if (p === '/my/') {
       // The first rendered page after login clears $SESSION->justloggedin.
@@ -165,6 +199,7 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
     calls,
     failNext: (status, count, retryAfter) => (fail = { status, count, retryAfter }),
     revokeToken: () => (tokenValid = false),
+    setTypeoflogin: (value) => (typeoflogin = value),
     close: () => new Promise((r) => server.close(() => r())),
   };
 }

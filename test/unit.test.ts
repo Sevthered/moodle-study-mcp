@@ -44,6 +44,9 @@ describe('redact', () => {
       expect(out).not.toContain(payload.slice(0, 40));
       expect(out).toMatch(/^error: .* end$/);
     }
+    // Glued to an underscore (\b would miss it).
+    expect(looksLikeSecret(`x_${FAKE_TOKEN}`)).toBe(true);
+    expect(redact(`id_${FAKE_PRIVATE}_x`)).toBe('id_[secret]_x');
     // Ordinary long text is left alone.
     expect(looksLikeSecret('core_course_get_enrolled_courses_by_timeline_classification')).toBe(false);
     expect(redact('https://e-aules.uab.cat/2026-27/course/view.php?id=101')).toBe('https://e-aules.uab.cat/2026-27/course/view.php?id=101');

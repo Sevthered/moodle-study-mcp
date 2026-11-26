@@ -1,6 +1,6 @@
 import { TtlCache, TTL } from './cache.js';
 import { SiteStore, aliasFor, normalizeWwwroot, type Site } from './config/sites.js';
-import { OsTokenStore, type TokenStore, type TokenSource } from './auth/token-store.js';
+import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSource } from './auth/token-store.js';
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
@@ -40,6 +40,16 @@ export type CourseStatus = 'current' | 'past' | 'future' | 'all';
 const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', past: 'past', future: 'future', all: 'all' };
 
 const iso = (seconds: unknown) => (typeof seconds === 'number' && seconds > 0 ? new Date(seconds * 1000).toISOString().slice(0, 10) : null);
+
+/**
+ * typeoflogin 1: launch.php works only right after a login, which the automated browser can
+ * arrange but a user's own browser cannot — so no manual method. Presets override.
+ */
+export function loginMethodsFor(typeoflogin: number, presetId?: string): LoginMethod[] {
+  const preset = presetId ? PRESETS[presetId] : undefined;
+  if (preset) return preset.loginMethods;
+  return typeoflogin === LOGIN_VIA_APP ? ['browser', 'paste'] : ['browser', 'manual', 'paste'];
+}
 
 /** Terminal-only ways to sign in to a site, for error messages. */
 export function otherLogins(site: Site): string {
@@ -93,9 +103,7 @@ export class Service {
       throw new Error(`${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
     }
     const canonical = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || wwwroot);
-    // typeoflogin 1: launch.php works only right after a login, which the automated browser can
-    // arrange (Referer + testsession redirect) but a user's own browser cannot — so no manual.
-    const methods: LoginMethod[] = preset?.loginMethods ?? (pc.typeoflogin === LOGIN_VIA_APP ? ['browser', 'paste'] : ['browser', 'manual', 'paste']);
+    const methods = loginMethodsFor(pc.typeoflogin, preset?.id);
     const site: Site = {
       alias,
       wwwroot: canonical,
@@ -109,25 +117,55 @@ export class Service {
     return { site, isDefault: config.defaultSite === site.alias };
   }
 
-  /** Removes the site from the config, then its keychain item. A keychain failure is reported, not hidden. */
+  /**
+   * Deletes the site's keychain item first, then removes the site. If the delete fails the site
+   * stays configured, so the token is never orphaned out of reach of logout/remove_site.
+   */
   async removeSite(alias: string) {
-    const site = await this.sites.remove(alias);
-    this.forget(site);
+    const site = await this.sites.resolve(alias);
+    let tokenDeleted: boolean;
     try {
-      return { site, tokenDeleted: await this.tokens.delete(site), tokenDeleteError: null };
+      tokenDeleted = await this.deleteToken(site);
     } catch (err) {
-      return { site, tokenDeleted: false, tokenDeleteError: (err as Error).message };
+      throw new Error(`${(err as Error).message} ${site.alias} was kept, so you can try remove_site again.`);
     }
+    await this.sites.remove(site.alias);
+    this.forget(site);
+    return { site, tokenDeleted };
+  }
+
+  /** False when nothing was stored, including when there is no usable keychain at all. */
+  private async deleteToken(site: Site): Promise<boolean> {
+    try {
+      return await this.tokens.delete(site);
+    } catch (err) {
+      if (err instanceof KeychainUnavailableError) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Login methods from the live public config (presets override), refreshing the stored site if
+   * the admin changed typeoflogin since add_site.
+   */
+  async loginOptions(site: Site) {
+    const pc = await getPublicConfig(site.wwwroot, this.fetch);
+    const methods = loginMethodsFor(pc.typeoflogin, site.preset);
+    let current = site;
+    if (pc.typeoflogin !== site.typeoflogin || methods.join() !== site.loginMethods.join()) {
+      current = { ...site, typeoflogin: pc.typeoflogin, loginMethods: methods };
+      await this.sites.update(current);
+    }
+    return { site: current, pc };
   }
 
   // ---- auth ----------------------------------------------------------------------------------
 
   async login(alias: string | undefined, signal?: AbortSignal) {
-    const site = await this.sites.resolve(alias);
+    const { site, pc } = await this.loginOptions(await this.sites.resolve(alias));
     if (!site.loginMethods.includes('browser')) {
       throw new Error(`${site.alias} does not support browser login. ${otherLogins(site)}`);
     }
-    const pc = await getPublicConfig(site.wwwroot, this.fetch);
     const token = await this.browserLogin({
       wwwroot: site.wwwroot,
       altWwwroots: [pc.wwwroot, pc.httpswwwroot ?? ''],
@@ -135,11 +173,6 @@ export class Service {
       signal,
     });
     return this.storeVerified(site, token);
-  }
-
-  /** Unauthenticated public config, through the service's fetch (so tests can fake it). */
-  publicConfig(site: Site) {
-    return getPublicConfig(site.wwwroot, this.fetch);
   }
 
   /** Verifies a freshly captured token against the site, then stores it. Returns status only. */
@@ -165,7 +198,7 @@ export class Service {
   async logout(alias?: string) {
     const site = await this.sites.resolve(alias);
     const found = await this.tokens.get(site).catch(() => null);
-    const deleted = await this.tokens.delete(site);
+    const deleted = await this.deleteToken(site);
     this.forget(site);
     return { site, deleted, envStillSet: found?.source === 'env' };
   }

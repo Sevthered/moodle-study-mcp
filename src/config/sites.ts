@@ -132,6 +132,17 @@ export class SiteStore {
     return next;
   }
 
+  /** Replaces the stored fields of an existing site (same alias and wwwroot); no-op if it is gone. */
+  update(site: Site): Promise<void> {
+    return this.exclusive(async () => {
+      const config = await this.load();
+      const i = config.sites.findIndex((s) => s.alias === site.alias && s.wwwroot === site.wwwroot);
+      if (i < 0) return;
+      config.sites[i] = site;
+      await this.save(config);
+    });
+  }
+
   remove(alias: string): Promise<Site> {
     return this.exclusive(() => this.removeNow(alias));
   }

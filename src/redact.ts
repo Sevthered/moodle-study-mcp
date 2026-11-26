@@ -21,7 +21,8 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/[a-z][a-z0-9+.-]*%3A%2F%2Ftoken%3D[A-Za-z0-9+/=%_-]+/gi, '[app-launch-url]'],
   [/\b(wstoken|token|privatetoken|ticket|passport|code|state|SAMLResponse|SAMLRequest)=[^&\s"']+/gi, '$1=[redacted]'],
   // Tokens (32) and private tokens (64) are letters and digits; any run of 32+ is masked.
-  [/\b[A-Za-z0-9]{32,}\b/g, '[secret]'],
+  // Lookarounds, not \b: "_" is a word character, so \b misses a token glued to an underscore.
+  [/(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])/g, '[secret]'],
 ];
 
 export function redact(text: string): string {
@@ -32,7 +33,7 @@ export function redact(text: string): string {
 
 /** True if a value looks like a Moodle token, a private token, or an app-launch URL or payload. */
 export function looksLikeSecret(value: string): boolean {
-  if (/\b[A-Za-z0-9]{32,}\b/.test(value)) return true;
+  if (/(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])/.test(value)) return true;
   if (/:\/\/token=/i.test(value) || /%3A%2F%2Ftoken%3D/i.test(value)) return true;
   return (value.match(BASE64_RUN) ?? []).some(isLaunchPayload);
 }

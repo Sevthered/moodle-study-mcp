@@ -91,7 +91,7 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
       }
       case 'login': {
         if (args.includes('--paste')) {
-          const s = await service.sites.resolve(site);
+          const { site: s } = await service.loginOptions(await service.sites.resolve(site));
           if (!s.loginMethods.includes('paste')) throw new Error(`${s.alias} does not support pasting a token. ${otherLogins(s)}`);
           say(`In Moodle, open Preferences → Security keys and copy the "Moodle mobile web service" key for ${s.wwwroot}.`);
           const token = await io.readHidden('Paste the key here (input is hidden) and press Enter: ');
@@ -101,9 +101,8 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
           return 0;
         }
         if (args.includes('--manual')) {
-          const s = await service.sites.resolve(site);
+          const { site: s, pc } = await service.loginOptions(await service.sites.resolve(site));
           if (!s.loginMethods.includes('manual')) throw new Error(`${s.alias} does not support manual login. ${otherLogins(s)}`);
-          const pc = await service.publicConfig(s);
           const passport = newPassport();
           say(`1. Open this address in your browser and sign in:\n\n   ${launchUrl(s.wwwroot, passport, true)}\n`);
           say('2. On the page that says the app is launching, right-click the link "Click here to launch the app" and copy the link address.');
@@ -132,10 +131,6 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
       case 'remove-site': {
         if (!args[0]) throw new Error('Usage: moodle-study-mcp remove-site <alias>');
         const r = await service.removeSite(args[0]);
-        if (r.tokenDeleteError) {
-          io.err(`Removed ${r.site.alias} from the site list, but its stored token could NOT be deleted from the OS keychain (${redact(r.tokenDeleteError)}). Delete the "moodle-study-mcp" item for ${r.site.wwwroot} by hand.`);
-          return 1;
-        }
         say(`Removed ${r.site.alias}${r.tokenDeleted ? ' and its stored token' : ''}.`);
         return 0;
       }

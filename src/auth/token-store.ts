@@ -102,12 +102,16 @@ export class OsTokenStore implements TokenStore {
     }
   }
 
+  /**
+   * Throws KeychainUnavailableError only if the keychain cannot be used at all (then nothing can
+   * be stored in it either); any other failure is a real delete failure.
+   */
   async delete(site: Site) {
+    const entry = await this.entry(site);
     try {
-      return await (await this.entry(site)).deleteCredential();
+      return await entry.deleteCredential();
     } catch (err) {
-      if (err instanceof KeychainUnavailableError) throw err;
-      throw new KeychainUnavailableError(err);
+      throw new Error(`The OS keychain did not delete the token (${(err as Error)?.message ?? err}).`);
     }
   }
 }
