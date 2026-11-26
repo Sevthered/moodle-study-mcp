@@ -1,0 +1,175 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { looksLikeSecret, redact } from '../src/redact.js';
+import { decodeAppToken, launchUrl } from '../src/auth/apptoken.js';
+import { MoodleClient, flattenParams } from '../src/moodle/client.js';
+import { AuthExpiredError, NotAllowedError } from '../src/moodle/errors.js';
+import { Limiter } from '../src/moodle/limiter.js';
+import { SiteStore, aliasFor, normalizeWwwroot } from '../src/config/sites.js';
+import { currentAcademicYear, isAcademicYear } from '../src/presets.js';
+import { envVarFor, OsTokenStore } from '../src/auth/token-store.js';
+import { FAKE_TOKEN, startFakeMoodle } from './fixtures/fake-moodle.js';
+
+const noWait = () => new Limiter(2, 0);
+const instant = async () => {};
+
+describe('redact', () => {
+  it('masks tokens, launch URLs, tickets and passports', () => {
+    const app = `moodlemobile://token=${Buffer.from('abc:::def').toString('base64')}`;
+    const out = redact(`wstoken=${FAKE_TOKEN}&x=1 ${app} ticket=ST-123 passport=abc ${FAKE_TOKEN}`);
+    expect(out).not.toContain(FAKE_TOKEN);
+    expect(out).not.toContain('ST-123');
+    expect(out).not.toContain('moodlemobile://token=');
+    expect(out).toContain('wstoken=[redacted]');
+  });
+  it('detects secret-shaped values', () => {
+    expect(looksLikeSecret(FAKE_TOKEN)).toBe(true);
+    expect(looksLikeSecret('moodlemobile://token=abc')).toBe(true);
+    expect(looksLikeSecret('https://e-aules.uab.cat/2026-27')).toBe(false);
+  });
+});
+
+describe('app token', () => {
+  const wwwroot = 'https://moodle.example.edu';
+  const passport = 'p4ssp0rt';
+  const make = (root: string) =>
+    `moodlemobile://token=${Buffer.from(`${crypto.createHash('md5').update(root + passport).digest('hex')}:::${FAKE_TOKEN}:::PRIV`).toString('base64')}`;
+
+  it('decodes and verifies the signature, discarding the private token', () => {
+    expect(decodeAppToken(make(wwwroot), [wwwroot], passport)).toBe(FAKE_TOKEN);
+  });
+  it('rejects a signature for another site or passport', () => {
+    expect(() => decodeAppToken(make('https://evil.example'), [wwwroot], passport)).toThrow(/Signature/);
+  });
+  it('rejects non-launch input', () => {
+    expect(() => decodeAppToken('https://x', [wwwroot], passport)).toThrow(/app-launch/);
+  });
+  it('builds launch.php URLs', () => {
+    expect(launchUrl(wwwroot, passport, true)).toBe(`${wwwroot}/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=${passport}&urlscheme=moodlemobile&confirmed=1`);
+  });
+});
+
+describe('MoodleClient', () => {
+  it('refuses functions outside the allow-list before any network call', async () => {
+    let called = false;
+    const client = new MoodleClient('https://x', FAKE_TOKEN, { fetch: async () => ((called = true), new Response('{}')), limiter: noWait() });
+    await expect(client.call('mod_assign_save_submission')).rejects.toBeInstanceOf(NotAllowedError);
+    expect(called).toBe(false);
+  });
+
+  it('sends the token only in the POST body', async () => {
+    const m = await startFakeMoodle();
+    try {
+      const client = new MoodleClient(m.wwwroot, FAKE_TOKEN, { limiter: noWait() });
+      await client.call('core_webservice_get_site_info');
+      expect(m.calls[0]!.url).not.toContain(FAKE_TOKEN);
+      expect(m.calls[0]!.params.get('wstoken')).toBe(FAKE_TOKEN);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('retries 503 with backoff and honours Retry-After', async () => {
+    const m = await startFakeMoodle();
+    const waits: number[] = [];
+    try {
+      m.failNext(503, 2, '3');
+      const client = new MoodleClient(m.wwwroot, FAKE_TOKEN, { limiter: noWait(), sleep: async (ms) => void waits.push(ms), random: () => 0 });
+      const info = await client.call<{ release: string }>('core_webservice_get_site_info');
+      expect(info.release).toMatch(/^4\.5/);
+      expect(waits).toEqual([3000, 3000]);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('gives up after 3 tries', async () => {
+    const m = await startFakeMoodle();
+    try {
+      m.failNext(429, 5);
+      const client = new MoodleClient(m.wwwroot, FAKE_TOKEN, { limiter: noWait(), sleep: instant });
+      await expect(client.call('core_webservice_get_site_info')).rejects.toThrow(/HTTP 429/);
+      expect(m.calls).toHaveLength(3);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('stops the site on invalidtoken and never retries', async () => {
+    const m = await startFakeMoodle();
+    try {
+      m.revokeToken();
+      const client = new MoodleClient(m.wwwroot, FAKE_TOKEN, { limiter: noWait(), sleep: instant });
+      await expect(client.call('core_webservice_get_site_info')).rejects.toBeInstanceOf(AuthExpiredError);
+      await expect(client.call('core_webservice_get_site_info')).rejects.toBeInstanceOf(AuthExpiredError);
+      expect(m.calls).toHaveLength(1);
+    } finally {
+      await m.close();
+    }
+  });
+
+  it('flattens Moodle array syntax', () => {
+    expect(flattenParams({ courseids: [1, 2], options: [{ name: 'x', value: true }] }).toString()).toBe(
+      'courseids%5B0%5D=1&courseids%5B1%5D=2&options%5B0%5D%5Bname%5D=x&options%5B0%5D%5Bvalue%5D=1',
+    );
+  });
+});
+
+describe('Limiter', () => {
+  it('never runs more than 2 at once', async () => {
+    const l = new Limiter(2, 0);
+    let active = 0;
+    let peak = 0;
+    await Promise.all(
+      Array.from({ length: 6 }, () =>
+        l.run(async () => {
+          peak = Math.max(peak, ++active);
+          await new Promise((r) => setTimeout(r, 5));
+          active--;
+        }),
+      ),
+    );
+    expect(peak).toBe(2);
+  });
+});
+
+describe('sites and presets', () => {
+  it('normalizes wwwroot exactly', () => {
+    expect(normalizeWwwroot('https://e-aules.uab.cat/2026-27/')).toBe('https://e-aules.uab.cat/2026-27');
+    expect(() => normalizeWwwroot('http://moodle.example.edu')).toThrow(/https/);
+    expect(aliasFor('https://e-aules.uab.cat/2026-27')).toBe('2026-27');
+  });
+  it('computes the academic year with a September rollover', () => {
+    expect(currentAcademicYear(new Date(2026, 10, 26))).toBe('2026-27');
+    expect(currentAcademicYear(new Date(2027, 5, 1))).toBe('2026-27');
+    expect(currentAcademicYear(new Date(2027, 8, 1))).toBe('2027-28');
+    expect(isAcademicYear('2026-27')).toBe(true);
+    expect(isAcademicYear('2026-28')).toBe(false);
+  });
+  it('resolves the default site and refuses ambiguity', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
+    const store = new SiteStore(path.join(dir, 'sites.json'));
+    const base = { sitename: 's', typeoflogin: 2, loginMethods: ['browser' as const], addedAt: '' };
+    await store.upsert({ ...base, alias: 'a', wwwroot: 'https://a.example' }, false);
+    expect((await store.resolve()).alias).toBe('a');
+    await store.upsert({ ...base, alias: 'b', wwwroot: 'https://b.example' }, false);
+    expect((await store.resolve()).alias).toBe('a');
+    await store.remove('a');
+    expect((await store.resolve()).alias).toBe('b');
+    expect(fs.statSync(path.join(dir, 'sites.json')).mode & 0o777).toBe(process.platform === 'win32' ? expect.any(Number) : 0o600);
+  });
+});
+
+describe('token store env handling', () => {
+  const site = { alias: '2026-27', wwwroot: 'https://x', sitename: '', typeoflogin: 2, loginMethods: [], addedAt: '' };
+  it('prefers the per-site env var, then MOODLE_TOKEN for a single site', async () => {
+    expect(envVarFor('2026-27')).toBe('MOODLE_TOKEN_2026_27');
+    const perSite = new OsTokenStore({ MOODLE_TOKEN_2026_27: 'a'.repeat(32), MOODLE_TOKEN: 'b'.repeat(32) });
+    expect(await perSite.get(site, 2)).toEqual({ token: 'a'.repeat(32), source: 'env' });
+    const single = new OsTokenStore({ MOODLE_TOKEN: 'b'.repeat(32) });
+    expect(await single.get(site, 1)).toEqual({ token: 'b'.repeat(32), source: 'env' });
+  });
+});

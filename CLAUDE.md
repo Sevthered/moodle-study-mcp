@@ -7,7 +7,7 @@ preset.
 
 ## Status
 
-**Design decided, no code yet.** Next: the walking-skeleton milestone (below). If `wiki/` exists
+**Walking skeleton in progress** (branch `walking-skeleton`). If `wiki/` exists
 (maintainer's private notes, not in git), start at `wiki/hot.md`.
 
 ## Stack
@@ -75,4 +75,17 @@ preset.
 
 ## Commands
 
-None yet. Added with the scaffold.
+- `npm run typecheck` · `npm test` (vitest; includes a headless-Chrome login against a fake Moodle +
+  CAS, skipped when Chrome is absent) · `npm run build`
+- `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual]`, `status`, `logout`,
+  `remove-site`, `smoke`). No arguments = MCP server on stdio.
+- `npm run pack:mcpb` — `release/moodle-study-mcp-<version>.mcpb` with keychain binaries for macOS
+  and Windows.
+- `npx @modelcontextprotocol/inspector node dist/index.js` — manual protocol testing.
+- Config dir override for experiments: `MOODLE_STUDY_CONFIG_DIR=<tmp>`.
+
+## Layout
+
+`src/moodle/` HTTP client, allow-list, limiter, public config · `src/auth/` browser capture,
+app-token decode, token store · `src/config/` sites file · `src/service.ts` shared by `server.ts`
+(MCP tools) and `cli.ts` · `test/fixtures/fake-moodle.ts` fake Moodle + CAS (anonymised data).

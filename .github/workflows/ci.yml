@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # macOS and Windows minutes are multiplied on private repos: run them on PRs and release tags only.
+  test-matrix:
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        node: [20, 24]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ matrix.node }}', cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  bundle:
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run pack:mcpb
+      - uses: actions/upload-artifact@v4
+        with: { name: mcpb, path: release/*.mcpb }
+
+  # The bundle is built once on Linux; prove it starts and loads its native keychain module on Windows.
+  bundle-windows:
+    needs: bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: mcpb, path: release }
+      - shell: bash
+        run: |
+          npx -y @anthropic-ai/mcpb@2.1.2 unpack release/*.mcpb bundle
+          node -e "require('./bundle/node_modules/@napi-rs/keyring'); console.log('keyring native module loads')"
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            | MOODLE_STUDY_CONFIG_DIR="$RUNNER_TEMP/cfg" timeout 20 node bundle/dist/index.js | tee out.json
+          grep -q '"serverInfo":{"name":"moodle-study-mcp"' out.json
