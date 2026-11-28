@@ -4,9 +4,24 @@ import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSour
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
-import { NotSignedInError } from './moodle/errors.js';
+import { MoodleError, NotSignedInError } from './moodle/errors.js';
 import { PRESETS, currentAcademicYear, isAcademicYear, type LoginMethod } from './presets.js';
 import { Limiter } from './moodle/limiter.js';
+import {
+  CAP,
+  MODULE_DETAIL,
+  findModuleRecord,
+  projectAssignments,
+  projectEvent,
+  projectGradeItems,
+  projectItem,
+  projectOverviewGrades,
+  projectQuiz,
+  projectSections,
+  projectSubmissionStatus,
+  type Deadline,
+} from './study/project.js';
+import { clip, htmlToText } from './text.js';
 
 export interface ServiceDeps {
   sites?: SiteStore;
@@ -37,7 +52,14 @@ export interface Course {
 }
 
 export type CourseStatus = 'current' | 'past' | 'future' | 'all';
-const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', past: 'past', future: 'future', all: 'all' };
+// "all" includes courses the student hid on the Dashboard; the others leave them out (Moodle's rule).
+const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', past: 'past', future: 'future', all: 'allincludinghidden' };
+
+const DAY = 86_400;
+/** How far back get_upcoming_deadlines looks for overdue work. */
+export const OVERDUE_DAYS = 30;
+/** Moodle's limitnum for action events (its own maximum is 50). */
+export const DEADLINE_LIMIT = 50;
 
 const iso = (seconds: unknown) => (typeof seconds === 'number' && seconds > 0 ? new Date(seconds * 1000).toISOString().slice(0, 10) : null);
 
@@ -224,6 +246,15 @@ export class Service {
   }
 
   async siteInfo(site: Site, refresh = false): Promise<SiteInfo> {
+    return (await this.siteInfoFull(site, refresh)).info;
+  }
+
+  /** The student's own Moodle user id, used only as a call parameter — never returned (D9). */
+  private async ownUserId(site: Site): Promise<number> {
+    return (await this.siteInfoFull(site)).userid;
+  }
+
+  private async siteInfoFull(site: Site, refresh = false) {
     const client = await this.client(site);
     return this.cache.get(`${site.wwwroot}|site_info`, TTL.siteInfo, () => this.fetchSiteInfo(client), refresh);
   }
@@ -234,13 +265,17 @@ export class Service {
     const raw = await this.cache.get(
       `${site.wwwroot}|courses|${status}`,
       TTL.courses,
-      () =>
-        client.call<{ courses?: Array<Record<string, unknown>> }>('core_course_get_enrolled_courses_by_timeline_classification', {
-          classification: CLASSIFICATION[status],
-          limit: 0,
-          offset: 0,
-          sort: 'fullname',
-        }),
+      async () => {
+        const params = { classification: CLASSIFICATION[status], limit: 0, offset: 0, sort: 'fullname' };
+        const fn = 'core_course_get_enrolled_courses_by_timeline_classification';
+        try {
+          return await client.call<{ courses?: Array<Record<string, unknown>> }>(fn, params);
+        } catch (err) {
+          // allincludinghidden is Moodle 3.9+; older sites reject it.
+          if (!(err instanceof MoodleError) || status !== 'all') throw err;
+          return client.call<{ courses?: Array<Record<string, unknown>> }>(fn, { ...params, classification: 'all' });
+        }
+      },
       refresh,
     );
     let courses: Course[] = (raw.courses ?? []).map((c) => ({
@@ -260,22 +295,189 @@ export class Service {
     return { site, status, courses };
   }
 
+  async courseContents(alias: string | undefined, courseId: number, opts: { section?: number; includeFiles?: boolean; refresh?: boolean } = {}) {
+    const site = await this.sites.resolve(alias);
+    const options: Array<{ name: string; value: string | number }> = [];
+    if (opts.section !== undefined) options.push({ name: 'sectionnumber', value: opts.section });
+    // One section is small, and its contents carry link URLs; the whole-course outline skips them.
+    if (opts.section === undefined && !opts.includeFiles) options.push({ name: 'excludecontents', value: 1 });
+    const raw = await this.read<unknown>(site, TTL.contents, 'core_course_get_contents', { courseid: courseId, options }, opts.refresh);
+    const sections = projectSections(raw, { description: opts.section !== undefined, files: !!opts.includeFiles });
+    if (opts.section !== undefined && sections.length === 0) {
+      throw new Error(`Course ${courseId} has no section ${opts.section}. Call get_course_contents without section to see the outline.`);
+    }
+    const course = (await this.courseNames(site)).get(courseId) ?? null;
+    return { site, courseId, course, sections };
+  }
+
+  async courseItem(alias: string | undefined, cmid: number, refresh = false) {
+    const site = await this.sites.resolve(alias);
+    const cm = await this.courseModule(site, cmid, refresh);
+    const courseId = Number(cm.course);
+    const modname = String(cm.modname ?? '');
+    const raw = await this.read<Array<Record<string, unknown>>>(
+      site,
+      TTL.contents,
+      'core_course_get_contents',
+      { courseid: courseId, options: [{ name: 'cmid', value: cmid }] },
+      refresh,
+    );
+    const section = raw.find((s) => Array.isArray(s.modules) && (s.modules as Array<Record<string, unknown>>).some((m) => Number(m.id) === cmid));
+    const mod = (section?.modules as Array<Record<string, unknown>> | undefined)?.find((m) => Number(m.id) === cmid);
+    const base = mod
+      ? projectItem(mod, { description: true, files: true })
+      : { cmid, name: htmlToText(cm.name), type: modname, available: true, dates: [], done: null };
+
+    let intro: string | null = null;
+    let content: string | null = null;
+    let url: string | null = null;
+    let quiz: ReturnType<typeof projectQuiz> | null = null;
+    let assignment: ReturnType<typeof projectAssignments>[number] | null = null;
+    if (modname === 'assign') {
+      const a = await this.read<unknown>(site, TTL.assignments, 'mod_assign_get_assignments', { courseids: [courseId] }, refresh);
+      assignment = projectAssignments(a, CAP.intro).find((x) => x.cmid === cmid) ?? null;
+      intro = assignment?.intro || null;
+    } else if (MODULE_DETAIL[modname]) {
+      const detail = await this.read<unknown>(site, TTL.contents, MODULE_DETAIL[modname].fn, { courseids: [courseId] }, refresh);
+      const rec = findModuleRecord(detail, modname, cmid);
+      if (rec) {
+        intro = clip(htmlToText(rec.intro), CAP.intro) || null;
+        if (modname === 'page') content = clip(htmlToText(rec.content), CAP.page) || null;
+        // Not contents[].fileurl: that has the teacher's URL variables filled in, which can include
+        // the student's id, username or email (mod/url url_get_full_url). externalurl is the bare link.
+        if (modname === 'url' && /^https?:\/\//i.test(String(rec.externalurl ?? ''))) url = String(rec.externalurl);
+        if (modname === 'quiz') quiz = projectQuiz(rec);
+      }
+    }
+    const { description, ...item } = base as typeof base & { description?: string };
+    const course = (await this.courseNames(site)).get(courseId) ?? null;
+    return {
+      site,
+      item: {
+        ...item,
+        course_id: courseId,
+        course,
+        section: section ? htmlToText(section.name) || `Section ${Number(section.section)}` : null,
+        description: intro ?? description ?? null,
+        url,
+        content,
+        quiz,
+        assignment: assignment && { id: assignment.id, opens: assignment.opens, due: assignment.due, cutoff: assignment.cutoff, max_grade: assignment.max_grade, team: assignment.team },
+      },
+    };
+  }
+
+  async deadlines(alias: string | undefined, opts: { days: number; courseId?: number; includeOverdue: boolean; refresh?: boolean }) {
+    const site = await this.sites.resolve(alias);
+    // Round to the minute so repeated calls share the cache entry.
+    const now = Math.floor(Date.now() / 60_000) * 60;
+    const from = opts.includeOverdue ? now - OVERDUE_DAYS * DAY : now;
+    const to = now + opts.days * DAY;
+    let events: Array<Record<string, unknown>>;
+    if (opts.courseId !== undefined) {
+      const r = await this.read<{ groupedbycourse?: Array<{ courseid: number; events?: Array<Record<string, unknown>> }> }>(
+        site,
+        TTL.deadlines,
+        'core_calendar_get_action_events_by_courses',
+        { courseids: [opts.courseId], timesortfrom: from, timesortto: to, limitnum: DEADLINE_LIMIT },
+        opts.refresh,
+      );
+      events = (r.groupedbycourse ?? []).flatMap((g) => g.events ?? []);
+    } else {
+      const r = await this.read<{ events?: Array<Record<string, unknown>> }>(
+        site,
+        TTL.deadlines,
+        'core_calendar_get_action_events_by_timesort',
+        { timesortfrom: from, timesortto: to, limitnum: DEADLINE_LIMIT },
+        opts.refresh,
+      );
+      events = r.events ?? [];
+    }
+    const deadlines: Deadline[] = events.map(projectEvent).sort((a, b) => a.due_ts - b.due_ts);
+    return { site, from, to, deadlines, truncated: events.length >= DEADLINE_LIMIT };
+  }
+
+  async assignments(alias: string | undefined, courseId?: number, refresh = false) {
+    const site = await this.sites.resolve(alias);
+    const ids = courseId !== undefined ? [courseId] : (await this.listCourses(site.alias, 'current')).courses.map((c) => c.id);
+    if (ids.length === 0) return { site, assignments: [] };
+    const raw = await this.read<unknown>(site, TTL.assignments, 'mod_assign_get_assignments', { courseids: [...ids].sort((a, b) => a - b) }, refresh);
+    return { site, assignments: projectAssignments(raw) };
+  }
+
+  async submissionStatus(alias: string | undefined, ref: { assignmentId?: number; cmid?: number }, refresh = false) {
+    const site = await this.sites.resolve(alias);
+    let assignId = ref.assignmentId;
+    if (assignId === undefined) {
+      if (ref.cmid === undefined) throw new Error('Give assignment_id (from list_assignments) or cmid (from deadlines or course contents).');
+      const cm = await this.courseModule(site, ref.cmid, refresh);
+      if (cm.modname !== 'assign') throw new Error(`Item ${ref.cmid} is a ${String(cm.modname)}, not an assignment. Use get_course_item for it.`);
+      assignId = Number(cm.instance);
+    }
+    // No userid: Moodle then answers for the signed-in student only.
+    const raw = await this.read<unknown>(site, TTL.grades, 'mod_assign_get_submission_status', { assignid: assignId }, refresh);
+    return { site, assignmentId: assignId, status: projectSubmissionStatus(raw) };
+  }
+
+  async grades(alias: string | undefined, courseId?: number, refresh = false) {
+    const site = await this.sites.resolve(alias);
+    const names = await this.courseNames(site);
+    if (courseId === undefined) {
+      const raw = await this.read<unknown>(site, TTL.grades, 'gradereport_overview_get_course_grades', {}, refresh);
+      const courses = projectOverviewGrades(raw).map((g) => ({ ...g, course: names.get(g.course_id) ?? null }));
+      return { site, courseId: null, course: null, courses, items: null };
+    }
+    // userid must be explicit: 0 asks for every student's grades, which Moodle refuses.
+    const userid = await this.ownUserId(site);
+    const raw = await this.read<unknown>(site, TTL.grades, 'gradereport_user_get_grade_items', { courseid: courseId, userid }, refresh);
+    return { site, courseId, course: names.get(courseId) ?? null, courses: null, items: projectGradeItems(raw) };
+  }
+
   // ---- internals -----------------------------------------------------------------------------
 
-  private async fetchSiteInfo(client: MoodleClient): Promise<SiteInfo> {
+  private async fetchSiteInfo(client: MoodleClient): Promise<{ info: SiteInfo; userid: number }> {
     const r = await client.call<Record<string, unknown>>('core_webservice_get_site_info');
     return {
-      sitename: String(r.sitename ?? ''),
-      release: String(r.release ?? ''),
-      lang: String(r.lang ?? ''),
-      fullname: String(r.fullname ?? ''),
-      downloadfiles: Boolean(r.downloadfiles),
+      info: {
+        sitename: String(r.sitename ?? ''),
+        release: String(r.release ?? ''),
+        lang: String(r.lang ?? ''),
+        fullname: String(r.fullname ?? ''),
+        downloadfiles: Boolean(r.downloadfiles),
+      },
+      userid: Number(r.userid),
     };
   }
 
   private async siteInfoWith(site: Site, token: string): Promise<SiteInfo> {
     const client = new MoodleClient(site.wwwroot, token, { fetch: this.fetch, limiter: this.limiter(site) });
-    return this.fetchSiteInfo(client);
+    return (await this.fetchSiteInfo(client)).info;
+  }
+
+  /** One cached, allow-listed REST call. The cache key is the site, the function and its parameters. */
+  private async read<T>(site: Site, ttl: number, fn: string, params: Record<string, unknown>, refresh = false): Promise<T> {
+    const client = await this.client(site);
+    return this.cache.get(`${site.wwwroot}|${fn}|${JSON.stringify(params)}`, ttl, () => client.call<T>(fn, params), refresh);
+  }
+
+  /** Moodle refuses a hidden or restricted activity with a bare "cannot access"; say what that means. */
+  private async courseModule(site: Site, cmid: number, refresh = false): Promise<Record<string, unknown>> {
+    try {
+      const { cm } = await this.read<{ cm: Record<string, unknown> }>(site, TTL.contents, 'core_course_get_course_module', { cmid }, refresh);
+      return cm;
+    } catch (err) {
+      if (!(err instanceof MoodleError)) throw err;
+      throw new Error(
+        `Item ${cmid} is not available to this account on ${site.alias}: it may not exist, be hidden, or still be locked by a ` +
+          `restriction (shown as "not available yet" in get_course_contents). Moodle said: ${err.message}`,
+      );
+    }
+  }
+
+  /** course id → full name, over every enrolment (past ones too: grades outlive the course). */
+  private async courseNames(site: Site): Promise<Map<number, string>> {
+    const { courses } = await this.listCourses(site.alias, 'all');
+    return new Map(courses.map((c) => [c.id, c.fullname]));
   }
 
   private async client(site: Site): Promise<MoodleClient> {

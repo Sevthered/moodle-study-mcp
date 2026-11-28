@@ -64,8 +64,24 @@ describe('MCP server', () => {
   it('lists the skeleton tools with honest annotations', async () => {
     const { tools } = await client.listTools();
     const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
-    expect(Object.keys(byName).sort()).toEqual(['add_site', 'auth_status', 'list_courses', 'list_sites', 'login', 'logout', 'remove_site']);
-    expect(byName.list_courses!.annotations?.readOnlyHint).toBe(true);
+    expect(Object.keys(byName).sort()).toEqual([
+      'add_site',
+      'auth_status',
+      'get_course_contents',
+      'get_course_item',
+      'get_grades',
+      'get_submission_status',
+      'get_upcoming_deadlines',
+      'list_assignments',
+      'list_courses',
+      'list_sites',
+      'login',
+      'logout',
+      'remove_site',
+    ]);
+    for (const name of ['list_courses', 'get_course_contents', 'get_course_item', 'get_grades', 'get_submission_status', 'get_upcoming_deadlines', 'list_assignments']) {
+      expect(byName[name]!.annotations, name).toMatchObject({ readOnlyHint: true, idempotentHint: true });
+    }
     expect(byName.logout!.annotations?.destructiveHint).toBe(true);
   });
 
@@ -132,6 +148,14 @@ describe('MCP server', () => {
     await run('auth_status');
     await run('list_courses');
     await run('list_courses', { status: 'all' });
+    await run('get_course_contents', { course_id: 101, section: 0, include_files: true });
+    await run('get_course_item', { cmid: 502 });
+    await run('get_course_item', { cmid: 504 }); // error path
+    await run('get_upcoming_deadlines');
+    await run('list_assignments');
+    await run('get_submission_status', { assignment_id: 9001 });
+    await run('get_grades');
+    await run('get_grades', { course_id: 101 });
     moodle.revokeToken();
     await run('list_courses', { refresh: true });
     await run('auth_status');

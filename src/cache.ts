@@ -7,6 +7,7 @@ export class TtlCache {
   async get<T>(key: string, ttlMs: number, load: () => Promise<T>, refresh = false): Promise<T> {
     const hit = this.entries.get(key);
     if (!refresh && hit && hit.expires > this.now()) return hit.value as Promise<T>;
+    this.prune();
     const value = load();
     const entry = { expires: this.now() + ttlMs, value: value as Promise<unknown> };
     this.entries.set(key, entry);
@@ -15,6 +16,12 @@ export class TtlCache {
       if (this.entries.get(key) === entry) this.entries.delete(key);
     });
     return value;
+  }
+
+  /** Drops expired entries so a long-running session does not grow (deadline keys change every minute). */
+  private prune(): void {
+    const now = this.now();
+    for (const [key, entry] of this.entries) if (entry.expires <= now) this.entries.delete(key);
   }
 
   clearPrefix(prefix: string): void {

@@ -15,6 +15,8 @@ import { currentAcademicYear, isAcademicYear } from '../src/presets.js';
 import { envVarFor, OsTokenStore } from '../src/auth/token-store.js';
 import { isTestSessionUrl, removeProfile, sweepStaleProfiles } from '../src/auth/browser-login.js';
 import { TtlCache } from '../src/cache.js';
+import { ALLOWED_FUNCTIONS } from '../src/moodle/allowlist.js';
+import { clip, htmlToText, isoLocal, relative } from '../src/text.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle } from './fixtures/fake-moodle.js';
 
 const noWait = () => new Limiter(2, 0);
@@ -74,6 +76,52 @@ describe('app token', () => {
   });
   it('builds launch.php URLs', () => {
     expect(launchUrl(wwwroot, passport, true)).toBe(`${wwwroot}/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=${passport}&urlscheme=moodlemobile&confirmed=1`);
+  });
+});
+
+describe('allow-list', () => {
+  it('holds only read functions: no name carries a write or logging verb', () => {
+    // view_* functions write a log event and completion state, so they count as writes too.
+    const writeVerb = /_(save|submit|update|delete|remove|add|create|set|mark|send|start|process|launch|lock|unlock|reveal|revert|enrol|view|toggle|agree|validate|post|edit|new|copy|duplicate|upload|import|insert|evaluate|finish|cancel|contact|block|unblock|mute|unmute|confirm|decline)(_|$)/;
+    for (const fn of ALLOWED_FUNCTIONS) expect(fn, fn).not.toMatch(writeVerb);
+    // Never user lookups (D9).
+    for (const fn of ALLOWED_FUNCTIONS) expect(fn, fn).not.toMatch(/participant|enrolled_users|get_users|search_users|user_profiles|message/);
+  });
+});
+
+describe('text helpers', () => {
+  it('turns Moodle HTML into plain text with links, lists and entities', () => {
+    expect(htmlToText('<p>A &amp; B&nbsp;&#8211;&#x41;</p><script>alert(1)</script><style>p{}</style>')).toBe('A & B –A');
+    expect(htmlToText('<a href="https://e.x/a?b=1&amp;c=2">docs</a> and <a href="https://e.x/">https://e.x/</a>')).toBe('docs (https://e.x/a?b=1&c=2) and https://e.x/');
+    expect(htmlToText('<ul><li>one</li><li>two</li></ul><img src="x.png" alt="diagram"><img src="y.png">')).toBe('- one\n- two\n[image: diagram]');
+    expect(htmlToText('<p>x</p>\n\n\n<p>y</p><br><br><br>z')).toBe('x\n\ny\n\nz');
+    expect(htmlToText('<a href="https://m.x/webservice/pluginfile.php/5/f.pdf">f</a>')).toBe('f (https://m.x/pluginfile.php/5/f.pdf)');
+    expect(htmlToText(null)).toBe('');
+    expect(htmlToText(42)).toBe('');
+  });
+
+  it('clips with a visible marker', () => {
+    expect(clip('short', 10)).toBe('short');
+    expect(clip('a'.repeat(20), 10)).toBe(`${'a'.repeat(10)} … [truncated, 20 characters in total]`);
+  });
+
+  it('formats dates as local ISO with offset, and relative spans', () => {
+    const tz = process.env.TZ;
+    try {
+      process.env.TZ = 'Europe/Madrid';
+      expect(isoLocal(1789200000)).toBe('2026-09-12T10:00+02:00');
+      expect(isoLocal(1796000000)).toBe('2026-11-30T01:53+01:00');
+      process.env.TZ = 'UTC';
+      expect(isoLocal(1789200000)).toBe('2026-09-12T08:00+00:00');
+    } finally {
+      process.env.TZ = tz;
+    }
+    expect(isoLocal(0)).toBeNull();
+    expect(isoLocal(null)).toBeNull();
+    const now = 1_000_000_000_000;
+    expect(relative(now / 1000 + 3 * 86400, now)).toBe('in 3 days');
+    expect(relative(now / 1000 - 3600, now)).toBe('1 hour ago');
+    expect(relative(now / 1000 + 30, now)).toBe('now');
   });
 });
 
@@ -249,6 +297,15 @@ describe('TtlCache', () => {
     await expect(first).rejects.toThrow('boom');
     expect(await cache.get('k', 60_000, async () => (loads++, 'again'))).toBe('fresh');
     expect(loads).toBe(2);
+  });
+  it('drops expired entries as new ones arrive (review L4: deadline keys change every minute)', async () => {
+    let now = 0;
+    const cache = new TtlCache(() => now);
+    for (let i = 0; i < 10; i++) {
+      await cache.get(`k${i}`, 1000, async () => i);
+      now += 2000;
+    }
+    expect((cache as unknown as { entries: Map<string, unknown> }).entries.size).toBe(1);
   });
 });
 
