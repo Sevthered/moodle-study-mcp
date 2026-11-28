@@ -67,7 +67,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('get_course_contents', args, async () => {
         const r = await service.courseContents(args.site, args.course_id, { section: args.section, includeFiles: args.include_files, refresh: args.refresh });
         const items = r.sections.reduce((n, s) => n + s.items.length, 0);
         const head =
@@ -128,7 +128,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('get_course_item', args, async () => {
         const { site, item } = await service.courseItem(args.site, args.cmid, args.refresh);
         const lines = [`${item.type} [cmid ${item.cmid}] in course ${item.course ?? item.course_id} [${item.course_id}]${item.section ? `, section "${item.section}"` : ''}.`, DATA_NOTE];
         lines.push(`# ${item.name}`);
@@ -186,7 +186,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('get_upcoming_deadlines', args, async () => {
         const r = await service.deadlines(args.site, { days: args.days, courseId: args.course_id, includeOverdue: args.include_overdue, refresh: args.refresh });
         const now = Date.now();
         const deadlines = r.deadlines.map(({ due_ts, ...d }) => ({ ...d, due: isoLocal(due_ts), relative: relative(due_ts, now) }));
@@ -235,7 +235,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('list_assignments', args, async () => {
         const r = await service.assignments(args.site, args.course_id, args.refresh);
         const now = Date.now();
         const assignments = r.assignments.map(({ due_ts: _due, ...a }) => a);
@@ -284,7 +284,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('get_submission_status', args, async () => {
         const r = await service.submissionStatus(args.site, { assignmentId: args.assignment_id, cmid: args.cmid }, args.refresh);
         const s = r.status;
         const lines = [
@@ -336,7 +336,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('get_grades', args, async () => {
         const r = await service.grades(args.site, args.course_id, args.refresh);
         const lines: string[] = [];
         if (r.courses) {

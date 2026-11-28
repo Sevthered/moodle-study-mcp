@@ -171,6 +171,12 @@ describe('MCP server', () => {
     await run('add_site', { url: `not a url ${FAKE_PRIVATE}` });
     spy.mockRestore();
     expect(stderr.length).toBeGreaterThan(0);
+    // One line per tool call: name, outcome, duration — no arguments.
+    const log = stderr.join('');
+    expect(log).toMatch(/tool get_grades: ok in \d+ ms/);
+    expect(log).toMatch(/tool get_course_item: error in \d+ ms/);
+    expect(log).toMatch(/tool add_site: refused \(secret-shaped argument\)/);
+    expect(log).not.toMatch(/tool [a-z_]+:.*course_id|cmid=/);
     const all = outputs.join('\n') + '\n' + stderr.join('');
     for (const secret of [FAKE_TOKEN, FAKE_PRIVATE, 'fedcba9876543210fedcba9876543210']) expect(all).not.toContain(secret);
     expect(all).not.toMatch(/\b[a-f0-9]{32}\b/);

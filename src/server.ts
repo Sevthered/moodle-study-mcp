@@ -6,7 +6,7 @@ import { redact } from './redact.js';
 import { DATA_NOTE, READ, guarded, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 
-export const VERSION = '0.0.2';
+export const VERSION = '0.0.3';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle: courses, course contents, deadlines, assignments, submission status and grades.
 - Start with list_sites. If no site is configured, call add_site (UAB students: preset "uab").
@@ -39,7 +39,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: READ,
     },
     async () =>
-      guarded({}, async () => {
+      guarded('list_sites', {}, async () => {
         const rows = await service.listSites();
         const sites = rows.map((r) => ({
           alias: r.site.alias,
@@ -93,7 +93,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('list_courses', args, async () => {
         const r = await service.listCourses(args.site, args.status, args.query, args.refresh);
         const lines = r.courses.map(
           (c) => `- [${c.id}] ${c.fullname} (${c.shortname})${c.progress !== null ? ` — ${c.progress}% done` : ''}${c.enddate ? ` — ends ${c.enddate}` : ''}`,
@@ -126,7 +126,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('add_site', args, async () => {
         const { site, isDefault } = await service.addSite({ url: args.url, preset: args.preset, year: args.year, alias: args.alias, makeDefault: args.make_default });
         const out = { alias: site.alias, url: site.wwwroot, sitename: site.sitename, isDefault, loginMethods: site.loginMethods };
         const next = site.loginMethods.includes('browser') ? 'Next: call login to sign in.' : `Next: ${otherLogins(site)}`;
@@ -146,7 +146,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('remove_site', args, async () => {
         const r = await service.removeSite(args.site);
         const text = `Removed ${r.site.alias}${r.tokenDeleted ? ' and deleted its stored token' : ''}.`;
         return { content: [{ type: 'text', text }], structuredContent: { alias: r.site.alias, tokenDeleted: r.tokenDeleted } };
@@ -166,7 +166,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     async (args, ctx) =>
-      guarded(args, async () => {
+      guarded('login', args, async () => {
         const { site, info } = await service.login(args.site, ctx.mcpReq.signal);
         return {
           content: [{ type: 'text', text: `Signed in to ${site.alias}.\n${DATA_NOTE}\nSite: ${info.sitename}\nSigned in as: ${info.fullname}` }],
@@ -186,7 +186,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: READ,
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('auth_status', args, async () => {
         const r = await service.authStatus(args.site);
         const out = { site: r.site.alias, signedIn: r.signedIn, tokenSource: r.source, signedInAs: r.info?.fullname ?? null, error: r.error ? redact(r.error) : null };
         const text = r.signedIn
@@ -207,7 +207,7 @@ export function createServer(service = new Service()): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
-      guarded(args, async () => {
+      guarded('logout', args, async () => {
         const r = await service.logout(args.site);
         const text =
           `${r.site.alias}: ${r.deleted ? 'stored token deleted' : 'no stored token'}.` +

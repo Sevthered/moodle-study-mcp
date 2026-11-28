@@ -43,13 +43,26 @@ export function refuseSecrets(args: Record<string, unknown>): ToolResult | null 
   return null;
 }
 
-export async function guarded<T extends Record<string, unknown>>(args: T, body: () => Promise<ToolResult>): Promise<ToolResult> {
+/**
+ * Runs a tool body with the D5 secret check and one log line per call: tool name, outcome and
+ * duration only — never arguments or Moodle data — so a client session can be checked from the log.
+ */
+export async function guarded<T extends Record<string, unknown>>(tool: string, args: T, body: () => Promise<ToolResult>): Promise<ToolResult> {
+  const started = Date.now();
   const refused = refuseSecrets(args);
-  if (refused) return refused;
+  if (refused) {
+    log('info', `tool ${tool}: refused (secret-shaped argument)`);
+    return refused;
+  }
+  let outcome = 'error';
   try {
-    return await body();
+    const result = await body();
+    outcome = result.isError ? 'error' : 'ok';
+    return result;
   } catch (err) {
     return fail(err);
+  } finally {
+    log('info', `tool ${tool}: ${outcome} in ${Date.now() - started} ms`);
   }
 }
 
