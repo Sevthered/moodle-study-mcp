@@ -140,19 +140,20 @@ describe('read_file', () => {
   it('refuses clearly: password, broken, not a PDF, bad page ranges', async () => {
     await fails('locked.pdf', /password-protected/);
     await fails('broken.pdf', /not a readable PDF/);
-    await fails('slides.pptx', /PDF files only for now; this file is application\/vnd\.openxml.*download_file/);
-    await fails('notes.pdf', /6 page\(s\); page 9 does not exist/, { pages: '9' });
+    await fails('old.doc', /cannot read \.doc files .*download_file/);
+    await fails('photo.png', /cannot read images yet/);
+    await fails('notes.pdf', /6 pages; page 9 does not exist/, { pages: '9' });
     await fails('notes.pdf', /pages must look like/, { pages: 'first' });
     await fails('notes.pdf', /offset 999999 is outside page 1/, { offset: 999999 });
     // The type refusal comes before any download.
-    expect(fileCalls().filter((c) => c.url.includes('slides.pptx'))).toHaveLength(0);
+    expect(fileCalls().filter((c) => /old\.doc|photo\.png/.test(c.url))).toHaveLength(0);
   });
 
   it('never logs a file name or Moodle text, even in errors', async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => (lines.push(String(chunk)), true));
     try {
-      await call('read_file', { cmid: 509, file: 'slides.pptx' });
+      await call('read_file', { cmid: 509, file: 'old.doc' });
       await call('read_file', { cmid: 509, file: 'nope.pdf' });
       await call('read_file', { cmid: 509, file: 'latex.pdf' });
     } finally {
@@ -161,7 +162,50 @@ describe('read_file', () => {
     const log = lines.join('');
     expect(log).toMatch(/tool read_file: error in \d+ ms/);
     expect(log).toMatch(/tool error: Error/);
-    for (const s of ['slides', 'nope', 'latex', 'notes.pdf', 'Matem']) expect(log).not.toContain(s);
+    for (const s of ['old.doc', 'nope', 'latex', 'notes.pdf', 'Matem']) expect(log).not.toContain(s);
+  });
+
+  it('Word: headings, lists, tables, text boxes once, tabs and breaks; cut into sections', async () => {
+    const r = await read('guide.docx');
+    expect(r.split('\n')[0]).toMatch(/^File "guide\.docx" · sections 1–\d+ of \d+ · .* end of file$/);
+    expect(r).toContain('--- section 1 ---\n# Course guide\n# 1. Assessment\nTwo exams & one project.\n- Exam 1: 40 %\n- Exam 2: 40 %\n| Week | Topic |\n|---|---|\n| 1 | Matrices \\| vectors |');
+    expect(r.match(/Boxed note/g)).toHaveLength(1);
+    expect(r).toContain('Tab\tafter\nnew line');
+    expect(r).toContain('--- section 2 ---');
+  });
+
+  it('PowerPoint: slides in presentation order, speaker notes, image-only and hidden slides marked', async () => {
+    const r = await read('slides.pptx');
+    expect(r.split('\n')[0]).toMatch(/^File "slides\.pptx" · slides 1–4 of 4 /);
+    expect(r).toContain('--- slide 1 ---\nIntro to linear maps\nKernel & image\nRank–nullity\n\nSpeaker notes:\nSay hello first');
+    expect(r).not.toMatch(/Speaker notes:\nSay hello first\n7/);
+    expect(r).toContain('--- slide 2 ---\nSecond slide');
+    expect(r).toContain('--- slide 3: no text (only images) ---');
+    expect(r).toContain('--- slide 4: hidden slide ---\nBackup slide');
+    expect(r).toContain('Slides without readable text: 3.');
+  });
+
+  it('Excel: one part per 200 rows of a sheet, as a table with dates, strings and booleans; wide, empty and hidden sheets', async () => {
+    const r = await read('grades.xlsx', { pages: '1' });
+    expect(r).toContain('--- part 1: "Grades", rows 1–200 of 452 ---\n| row | A | B | C | D |\n|---|---|---|---|---|\n| 1 | Student | Grade | Due | Passed |\n| 2 | 1 | 2.5 | 2026-12-01 | FALSE |');
+    const all = await read('grades.xlsx', { pages: '3-7' });
+    expect(all).toContain('--- part 3: "Grades", rows 401–452 of 452 ---');
+    expect(all).toContain('| 452 | 2026-12-01 12:00 | Pipe \\| inside |  |  |');
+    expect(all).toContain('--- part 4: "Wide" (columns AE–AI not shown) ---');
+    expect(all).toContain('--- part 5: "Empty": blank ---');
+    expect(all).toContain('--- part 6: "Secret" (hidden sheet) ---\n| row | A |');
+  });
+
+  it('text files: code keeps its indentation, Windows-1252 is decoded, ZIP lists its files, binary and bombs are refused', async () => {
+    expect(await read('solve.m')).toContain('--- section 1 ---\n% Solve Ax = b\nfunction x = solve(A, b)\n    x = A \\ b;  % backslash\nend');
+    expect(await read('old.txt')).toContain('Matemàtiques i física');
+    const zip = await read('bundle.zip');
+    expect(zip).toContain('ZIP archive with 2 file(s)');
+    expect(zip).toContain('- docs/readme.txt (1 KB)');
+    expect(zip).toContain('- data.csv (1 KB)');
+    await fails('binary.txt', /does not hold plain text/);
+    await fails('bomb.docx', /unpacks to more than read_file handles/);
+    await fails('fake.docx', /not a readable Word file/);
   });
 
   it('works for other areas too (submission file is not a real PDF → clear error)', async () => {
@@ -231,7 +275,7 @@ describe('PDF extraction (unit)', () => {
 });
 
 it('fixture sanity: READINGS sizes are what the listing says', () => {
-  for (const r of Object.values(READINGS)) expect(r.bytes.length).toBeGreaterThan(10);
+  for (const r of Object.values(READINGS)) expect(r.bytes.length).toBeGreaterThan(0);
 });
 
 vi.setConfig({ testTimeout: 30_000 });

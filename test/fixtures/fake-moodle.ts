@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { makePdf, prose } from './make-pdf.js';
+import { makeBombDocx, makeDocx, makePptx, makeXlsx, makeZip } from './make-office.js';
 
 /**
  * A tiny fake Moodle + CAS for tests. Data is anonymised and invented. It serves:
@@ -79,7 +80,17 @@ export const READINGS: Record<string, { bytes: Buffer; mimetype: string }> = {
   'huge.pdf': { bytes: makePdf([{ fontSize: 0.5, lines: prose('h', 45000) }, { lines: ['After the huge page'] }]), mimetype: 'application/pdf' },
   'locked.pdf': { bytes: makePdf([{ lines: ['Secret'] }], { userPassword: 'pw' }), mimetype: 'application/pdf' },
   'broken.pdf': { bytes: Buffer.from('%PDF-1.4\nthis is not really a pdf\n'), mimetype: 'application/pdf' },
-  'slides.pptx': { bytes: Buffer.from('PK not really a pptx'), mimetype: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+  'slides.pptx': { bytes: makePptx(), mimetype: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+  'guide.docx': { bytes: makeDocx({ filler: 60 }), mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  'grades.xlsx': { bytes: makeXlsx(), mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+  'bundle.zip': { bytes: makeZip(), mimetype: 'application/zip' },
+  'bomb.docx': { bytes: makeBombDocx(), mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  'fake.docx': { bytes: Buffer.from('PK not really a docx'), mimetype: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+  'solve.m': { bytes: Buffer.from('% Solve Ax = b\nfunction x = solve(A, b)\n    x = A \\ b;  % backslash\nend\n'), mimetype: 'application/octet-stream' },
+  'old.txt': { bytes: Buffer.from('Matem\xe0tiques i f\xedsica\n', 'latin1'), mimetype: 'text/plain' },
+  'binary.txt': { bytes: Buffer.from([0x50, 0x4b, 0, 0, 1, 2, 3]), mimetype: 'text/plain' },
+  'old.doc': { bytes: Buffer.from('legacy'), mimetype: 'application/msword' },
+  'photo.png': { bytes: Buffer.from('png'), mimetype: 'image/png' },
 };
 
 /** Files the fake serves, by path after pluginfile.php: size and mimetype. */

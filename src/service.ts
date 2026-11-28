@@ -7,7 +7,8 @@ import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
 import { FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
 import { saveDownload } from './files/save.js';
-import { extractPdf } from './files/extract.js';
+import { extract } from './files/extract.js';
+import { docKind } from './files/kinds.js';
 import { cleanPage, isGarbled, recombineAccents } from './files/pdf-text.js';
 import type { ReadPage } from './files/paging.js';
 import { log } from './log.js';
@@ -70,6 +71,14 @@ export type CourseStatus = 'current' | 'past' | 'future' | 'all';
 const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', past: 'past', future: 'future', all: 'allincludinghidden' };
 
 const DAY = 86_400;
+/** Trailing spaces per line, in linear time (a regex with /m is quadratic on long space runs). */
+function trimLineEnds(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .join('\n');
+}
+
 /** read_file input cap (D16 V4: fixed; the largest campus file is 44 MB). */
 export const READ_MAX_BYTES = 64 * 1_048_576;
 /** How far back get_upcoming_deadlines looks for overdue work. */
@@ -533,10 +542,7 @@ export class Service {
     const { site, entry } = await this.fileRef(alias, ref);
     await this.downloadable(site, entry);
     const name = fileName(entry);
-    const mimetype = typeof entry.mimetype === 'string' ? entry.mimetype : '';
-    if (mimetype !== 'application/pdf' && !/\.pdf$/i.test(name)) {
-      throw new Error(`read_file reads PDF files only for now; this file is ${mimetype || 'not a PDF'}. Use download_file to save it to the computer.`);
-    }
+    const kind = docKind(name, typeof entry.mimetype === 'string' ? entry.mimetype : '');
     const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
     if (size !== null && size > READ_MAX_BYTES) {
       throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB; read_file reads files up to ${READ_MAX_BYTES / 1_048_576} MB. Use download_file instead.`);
@@ -568,14 +574,16 @@ export class Service {
         bytes.set(c, at);
         at += c.byteLength;
       }
-      const raw = await extractPdf(bytes);
-      const texts = recombineAccents(raw.map((p) => p.text)).map(cleanPage);
-      const out = raw.map((p, i) => ({ text: texts[i]!, kind: p.kind, garbled: p.kind === 'text' && isGarbled(texts[i]!), cut: p.cut }));
+      const raw = await extract(kind, bytes);
+      // PDF text needs the accent and whitespace clean-up; Office and text files keep their layout
+      // (indentation in code, tabs), only normalised to NFC.
+      const texts = kind === 'pdf' ? recombineAccents(raw.map((p) => p.text)).map(cleanPage) : raw.map((p) => trimLineEnds(p.text.normalize('NFC')));
+      const out = raw.map((p, i) => ({ text: texts[i]!, kind: p.kind, garbled: p.kind === 'text' && isGarbled(texts[i]!), cut: p.cut, label: p.label }));
       // Counts and timings only: never the name, the URL or any text.
       log('info', `read: ${out.length} pages, ${texts.reduce((n, t) => n + t.length, 0)} chars in ${Date.now() - started} ms`);
       return out;
     }));
-    return { site, name, pages };
+    return { site, name, kind, pages };
   }
 
   /** Saves one listed file to the download folder. Never overwrites; returns where it went. */

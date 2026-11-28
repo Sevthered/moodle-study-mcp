@@ -1,12 +1,15 @@
 /**
- * Worker thread: PDF bytes → raw text per page, plus what each near-empty page draws. Runs with a
- * heap limit and a wall-clock timeout set by the parent (extract.ts), so a hostile or huge PDF can
- * only kill this worker. Self-contained (only `unpdf` and node:), so the TypeScript source can run
- * under Node's type stripping in tests.
+ * Worker thread: file bytes → raw text per unit (PDF page, slide, sheet block, text section), plus
+ * what each near-empty PDF page draws. Runs with a heap limit and a wall-clock timeout set by the
+ * parent (extract.ts), so a hostile or huge file can only kill this worker. Imports only bare
+ * packages and node:, and loads office.* by URL, so the TypeScript source runs under Node's type
+ * stripping in tests.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
+import type { OfficeKind } from './office.js';
 
+export type DocKind = 'pdf' | OfficeKind;
 export type PageKind = 'text' | 'image_only' | 'blank' | 'extraction_gap' | 'damaged' | 'not_extracted';
 
 export interface RawPage {
@@ -15,11 +18,13 @@ export interface RawPage {
   landscape: boolean;
   /** The page's text was cut at the file's character cap. */
   cut: boolean;
+  /** Shown in the marker (sheet name and rows, hidden slide). */
+  label?: string;
 }
 
 export type WorkerResult =
   | { ok: true; pages: RawPage[] }
-  | { ok: false; reason: 'password' | 'invalid'; message: string };
+  | { ok: false; reason: 'password' | 'invalid' | 'too_big' | 'binary' | 'crash'; message: string };
 
 /** Pages with fewer non-space characters than this get a look at what they draw. */
 const SHORT = 30;
@@ -82,10 +87,23 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   return { ok: true, pages };
 }
 
+async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
+  const url = new URL(import.meta.url.endsWith('.ts') ? './office.ts' : './office.js', import.meta.url);
+  const { extractOffice, OfficeError } = (await import(url.href)) as typeof import('./office.js');
+  try {
+    const units = extractOffice(kind, bytes, maxChars);
+    return { ok: true, pages: units.map((u) => ({ text: u.text, kind: u.kind, landscape: false, cut: u.cut, label: u.label })) };
+  } catch (err) {
+    if (err instanceof OfficeError) return { ok: false, reason: err.reason, message: err.name };
+    throw err;
+  }
+}
+
 if (parentPort) {
-  const { bytes, maxChars } = workerData as { bytes: Uint8Array; maxChars: number };
-  run(bytes, maxChars).then(
+  const { bytes, maxChars, kind } = workerData as { bytes: Uint8Array; maxChars: number; kind: DocKind };
+  (kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars)).then(
     (result) => parentPort!.postMessage(result),
-    (err) => parentPort!.postMessage({ ok: false, reason: 'invalid', message: (err as Error)?.name ?? 'Error' } satisfies WorkerResult),
+    // An unexpected exception is our bug, not a bad file: say so honestly.
+    (err) => parentPort!.postMessage({ ok: false, reason: 'crash', message: (err as Error)?.name ?? 'Error' } satisfies WorkerResult),
   );
 }

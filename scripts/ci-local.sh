@@ -27,7 +27,11 @@ const { makePdf } = await import('$PWD/test/fixtures/make-pdf.ts');
 const { extractPdf } = await import('$TMP/b/dist/files/extract.js');
 const pages = await extractPdf(new Uint8Array(makePdf([{ lines: ['Bundle smoke: matem\u00e0tiques'] }])));
 if (pages[0]?.text.trim() !== 'Bundle smoke: matem\u00e0tiques') { console.error('unexpected text'); process.exit(1); }
-console.log('bundled worker extracts text');
+const { makeDocx } = await import('$PWD/test/fixtures/make-office.ts');
+const { extract } = await import('$TMP/b/dist/files/extract.js');
+const units = await extract('docx', new Uint8Array(makeDocx()));
+if (!units[0]?.text.startsWith('# Course guide')) { console.error('unexpected docx text'); process.exit(1); }
+console.log('bundled worker extracts text (PDF and Word)');
 SMOKE
 node "$TMP/pdf-smoke.mjs"
 

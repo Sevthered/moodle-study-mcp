@@ -1,15 +1,15 @@
 import { Worker } from 'node:worker_threads';
 import { Limiter } from '../moodle/limiter.js';
 import { log } from '../log.js';
-import type { RawPage, WorkerResult } from './pdf-worker.js';
+import type { DocKind, RawPage, WorkerResult } from './extract-worker.js';
 
-export type { PageKind, RawPage } from './pdf-worker.js';
+export type { DocKind, PageKind, RawPage } from './extract-worker.js';
 
 /** Limits for one extraction (R8 §Safety). The input size is capped before download. */
 export const EXTRACT_LIMITS = { timeoutMs: 30_000, heapMb: 512, maxChars: 2_000_000 };
 
 export class PdfReadError extends Error {
-  readonly reason: 'password' | 'invalid' | 'timeout' | 'memory' | 'crash';
+  readonly reason: 'password' | 'invalid' | 'too_big' | 'binary' | 'timeout' | 'memory' | 'crash';
   constructor(reason: PdfReadError['reason'], message: string) {
     super(message);
     this.reason = reason;
@@ -17,16 +17,31 @@ export class PdfReadError extends Error {
   }
 }
 
-const MESSAGES: Record<PdfReadError['reason'], string> = {
-  password: 'The PDF is password-protected, so its text cannot be read here. Use download_file and open it on the computer.',
-  invalid: 'The file is not a readable PDF (damaged or not really a PDF). Use download_file and open it on the computer.',
-  timeout: 'Reading the PDF took too long and was stopped. Use download_file and open it on the computer.',
-  memory: 'The PDF needed too much memory to read and was stopped. Use download_file and open it on the computer.',
-  crash: 'Reading the PDF failed unexpectedly. Use download_file and open it on the computer.',
-};
+const NAMES: Record<DocKind, string> = { pdf: 'PDF', docx: 'Word file', pptx: 'PowerPoint file', xlsx: 'Excel file', zip: 'ZIP archive', text: 'text file' };
+
+function message(reason: PdfReadError['reason'], kind: DocKind): string {
+  const what = NAMES[kind];
+  const then = 'Use download_file and open it on the computer.';
+  switch (reason) {
+    case 'password':
+      return `The ${what} is password-protected, so its text cannot be read here. ${then}`;
+    case 'invalid':
+      return `The file is not a readable ${what} (damaged, or not really that format). ${then}`;
+    case 'too_big':
+      return `The ${what} unpacks to more than read_file handles (it may be a "zip bomb"). ${then}`;
+    case 'binary':
+      return `The file does not hold plain text. ${then}`;
+    case 'timeout':
+      return `Reading the ${what} took too long and was stopped. ${then}`;
+    case 'memory':
+      return `The ${what} needed too much memory to read and was stopped. ${then}`;
+    default:
+      return `Reading the ${what} failed unexpectedly. ${then}`;
+  }
+}
 
 // The TypeScript source runs under type stripping in tests; the build runs the compiled file.
-const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './pdf-worker.ts' : './pdf-worker.js', import.meta.url);
+const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './extract-worker.ts' : './extract-worker.js', import.meta.url);
 
 /**
  * Extracts every page's raw text in a worker thread with a heap limit and a wall-clock timeout:
@@ -34,13 +49,17 @@ const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './pdf-worker.ts' :
  * not copied, so the caller must not use them afterwards.
  */
 export function extractPdf(bytes: Uint8Array, limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<RawPage[]> {
+  return extract('pdf', bytes, limits);
+}
+
+export function extract(kind: DocKind, bytes: Uint8Array, limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<RawPage[]> {
   // One extraction at a time in the whole process: N parallel reads must not mean N x 512 MB heaps.
-  return EXTRACTIONS.run(() => extractOnce(bytes, { ...EXTRACT_LIMITS, ...limits }));
+  return EXTRACTIONS.run(() => extractOnce(kind, bytes, { ...EXTRACT_LIMITS, ...limits }));
 }
 
 const EXTRACTIONS = new Limiter(1, 0);
 
-function extractOnce(bytes: Uint8Array, l: typeof EXTRACT_LIMITS): Promise<RawPage[]> {
+function extractOnce(kind: DocKind, bytes: Uint8Array, l: typeof EXTRACT_LIMITS): Promise<RawPage[]> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn: () => void) => {
@@ -50,9 +69,9 @@ function extractOnce(bytes: Uint8Array, l: typeof EXTRACT_LIMITS): Promise<RawPa
       void worker.terminate();
       fn();
     };
-    const fail = (reason: PdfReadError['reason']) => done(() => reject(new PdfReadError(reason, MESSAGES[reason])));
+    const fail = (reason: PdfReadError['reason']) => done(() => reject(new PdfReadError(reason, message(reason, kind))));
     const worker = new Worker(WORKER_URL, {
-      workerData: { bytes, maxChars: l.maxChars },
+      workerData: { bytes, maxChars: l.maxChars, kind },
       transferList: [bytes.buffer as ArrayBuffer],
       resourceLimits: { maxOldGenerationSizeMb: l.heapMb },
       stdout: true,
@@ -62,7 +81,7 @@ function extractOnce(bytes: Uint8Array, l: typeof EXTRACT_LIMITS): Promise<RawPa
     worker.stdout.resume();
     worker.stderr.resume();
     const timer = setTimeout(() => fail('timeout'), l.timeoutMs);
-    worker.on('message', (r: WorkerResult) => done(() => (r.ok ? resolve(r.pages) : reject(new PdfReadError(r.reason, MESSAGES[r.reason])))));
+    worker.on('message', (r: WorkerResult) => done(() => (r.ok ? resolve(r.pages) : reject(new PdfReadError(r.reason, message(r.reason, kind))))));
     worker.on('error', (err: NodeJS.ErrnoException) => {
       // The code only (e.g. ERR_MODULE_NOT_FOUND for a broken bundle), never a path or PDF text.
       log('warn', `pdf worker failed: ${err.code ?? err.name}`);
