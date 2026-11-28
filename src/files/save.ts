@@ -106,13 +106,14 @@ const OUTSIDE = 'Refused: the file would be saved outside the download folder.';
  * Creates `segments` under `root` one level at a time. Each level must be a real folder, never a
  * symlink, so nothing — not even an empty folder — is created outside the download folder.
  */
-async function makeDirs(root: string, segments: string[]): Promise<string> {
+async function makeDirs(root: string, segments: string[], created: string[]): Promise<string> {
   let dir = root;
   for (const seg of segments) {
     const next = path.resolve(dir, seg);
     if (path.dirname(next) !== dir || !inside(root, next)) throw new Error(OUTSIDE);
     try {
       await fs.mkdir(next);
+      created.push(next);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
@@ -142,7 +143,17 @@ export async function saveDownload(req: SaveRequest): Promise<SaveResult> {
   const root = await fs.realpath(req.root);
   const rel = [sanitiseSegment(req.segments.course, 'course'), ...sanitiseRelative(req.segments.file, req.segments.mimetype)];
   const name = rel.pop()!;
-  const dir = await makeDirs(root, rel);
+  const created: string[] = [];
+  try {
+    return await saveInto(req, await makeDirs(root, rel, created), name);
+  } catch (err) {
+    // A failed download leaves no empty folders behind (only the ones this call created).
+    for (const d of created.reverse()) await fs.rmdir(d).catch(() => {});
+    throw err;
+  }
+}
+
+async function saveInto(req: SaveRequest, dir: string, name: string): Promise<SaveResult> {
 
   // ---- already downloaded? -------------------------------------------------------------------
   for (let n = 0; n < 100; n++) {

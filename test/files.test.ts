@@ -227,8 +227,8 @@ describe('download_file', () => {
     moodle.revokeToken();
     await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /Log in again/);
     // Nothing half-written anywhere.
-    const leftovers = fs.readdirSync(downloads, { recursive: true }).map(String).filter((f) => f.endsWith('.part') || f.endsWith('.pdf'));
-    expect(leftovers).toEqual([]);
+    // Nothing half-written, and no empty folders, anywhere.
+    expect(fs.readdirSync(downloads)).toEqual([]);
   });
 });
 

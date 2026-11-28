@@ -176,12 +176,12 @@ describe('MCP server', () => {
       moodle.setFileMode('accessexception');
       await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
       moodle.setFileMode('ok');
+      moodle.revokeToken();
+      await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
     } finally {
       if (before === undefined) delete process.env.MOODLE_DOWNLOAD_DIR;
       else process.env.MOODLE_DOWNLOAD_DIR = before;
     }
-    moodle.revokeToken();
-    await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
     await run('list_courses', { refresh: true });
     await run('auth_status');
     await run('logout');
