@@ -79,6 +79,9 @@ describe('MCP server', () => {
       'logout',
       'remove_site',
     ]);
+    // Claude Desktop shows the manifest's list; it must match what the server registers.
+    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'manifest.json'), 'utf8')) as { tools: Array<{ name: string }> };
+    expect(manifest.tools.map((t) => t.name).sort()).toEqual(Object.keys(byName).sort());
     for (const name of ['list_courses', 'get_course_contents', 'get_course_item', 'get_grades', 'get_submission_status', 'get_upcoming_deadlines', 'list_assignments']) {
       expect(byName[name]!.annotations, name).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     }

@@ -20,6 +20,12 @@
   "tools": [
     { "name": "list_sites", "description": "Configured Moodle sites and sign-in state." },
     { "name": "list_courses", "description": "Courses you are enrolled in." },
+    { "name": "get_course_contents", "description": "Outline of a course, or one section in full." },
+    { "name": "get_course_item", "description": "One activity or resource: description, dates, files, page text." },
+    { "name": "get_upcoming_deadlines", "description": "What is due soon, and what is overdue." },
+    { "name": "list_assignments", "description": "Assignments with their due dates." },
+    { "name": "get_submission_status", "description": "Your submission, grade and feedback for one assignment." },
+    { "name": "get_grades", "description": "Your grades: course totals, or every item of one course." },
     { "name": "add_site", "description": "Add a Moodle site by URL or preset." },
     { "name": "remove_site", "description": "Remove a site and its stored token." },
     { "name": "login", "description": "Sign in through a browser window." },
