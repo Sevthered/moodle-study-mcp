@@ -6,7 +6,8 @@
  * stripping in tests.
  */
 import { parentPort, workerData } from 'node:worker_threads';
-import { getDocumentProxy, getResolvedPDFJS } from 'unpdf';
+import { extractImages, getDocumentProxy, getResolvedPDFJS } from 'unpdf';
+import jpeg from 'jpeg-js';
 import type { OfficeKind } from './office.js';
 
 export type DocKind = 'pdf' | OfficeKind;
@@ -22,8 +23,15 @@ export interface RawPage {
   label?: string;
 }
 
+/** One page image for read_file: a JPEG, or why there is none. */
+export type PageImage = { page: number; jpeg: Uint8Array; width: number; height: number } | { page: number; error: 'no_image' | 'too_large' };
+
+/** Limits for page images (S0: Desktop forwards up to 3 per call, about 250 KB each). */
+export const IMAGE_LIMITS = { edges: [1400, 1000, 800], qualities: [80, 70, 60, 50], maxBytes: 180 * 1024, minEdge: 200 };
+
 export type WorkerResult =
   | { ok: true; pages: RawPage[] }
+  | { ok: true; images: PageImage[] }
   | { ok: false; reason: 'password' | 'invalid' | 'too_big' | 'binary' | 'crash'; message: string };
 
 /** Pages with fewer non-space characters than this get a look at what they draw. */
@@ -45,7 +53,7 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
   try {
     // Data only (no URL), no system or embedded font loading: text extraction needs neither.
-    pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true, stopAtErrors: false });
+    pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true, stopAtErrors: false, maxImageSize: MAX_IMAGE_PIXELS });
   } catch (err) {
     const name = (err as Error)?.name ?? '';
     return { ok: false, reason: name === 'PasswordException' ? 'password' : 'invalid', message: name };
@@ -87,6 +95,103 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   return { ok: true, pages };
 }
 
+/**
+ * RGBA → opaque RGBA at most `edge` px on the long side, averaging each source box (keeps scanned
+ * text legible) and blending over white: a stencil mask (common in monochrome scans) carries its
+ * drawing only in the alpha channel, with black everywhere.
+ */
+function downscale(src: Uint8Array, w: number, h: number, edge: number): { data: Uint8Array; width: number; height: number } {
+  const k = Math.min(1, edge / Math.max(w, h));
+  const W = Math.max(1, Math.round(w * k));
+  const H = Math.max(1, Math.round(h * k));
+  const out = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.floor((y * h) / H);
+    const y1 = Math.max(y0 + 1, Math.floor(((y + 1) * h) / H));
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.floor((x * w) / W);
+      const x1 = Math.max(x0 + 1, Math.floor(((x + 1) * w) / W));
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let n = 0;
+      for (let yy = y0; yy < y1; yy++) {
+        for (let xx = x0; xx < x1; xx++) {
+          const i = (yy * w + xx) * 4;
+          const a = src[i + 3]!;
+          const white = 255 - a;
+          r += (src[i]! * a) / 255 + white;
+          g += (src[i + 1]! * a) / 255 + white;
+          b += (src[i + 2]! * a) / 255 + white;
+          n++;
+        }
+      }
+      const o = (y * W + x) * 4;
+      out[o] = r / n;
+      out[o + 1] = g / n;
+      out[o + 2] = b / n;
+      out[o + 3] = 255;
+    }
+  }
+  return { data: out, width: W, height: H };
+}
+
+/** True when every pixel has the same colour: nothing to read (a blank or background image). */
+function flat(img: { data: Uint8Array }): boolean {
+  const d = img.data;
+  for (let i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) return false;
+  return true;
+}
+
+/** Images over this many pixels are not decoded (ArrayBuffers are outside the worker's heap limit). */
+const MAX_IMAGE_PIXELS = 40_000_000;
+
+/** The largest image on each page as a JPEG within the size limit (quality, then size, stepped down). */
+async function runImages(bytes: Uint8Array, pages: number[]): Promise<WorkerResult> {
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
+  try {
+    pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true, stopAtErrors: false, maxImageSize: MAX_IMAGE_PIXELS });
+  } catch (err) {
+    const name = (err as Error)?.name ?? '';
+    return { ok: false, reason: name === 'PasswordException' ? 'password' : 'invalid', message: name };
+  }
+  const images: PageImage[] = [];
+  for (const page of pages) {
+    try {
+      const found = await extractImages(pdf, page);
+      const big = found.reduce<(typeof found)[number] | null>((m, x) => (!m || x.width * x.height > m.width * m.height ? x : m), null);
+      if (!big || Math.max(big.width, big.height) < IMAGE_LIMITS.minEdge) {
+        images.push({ page, error: 'no_image' });
+        continue;
+      }
+      let done: PageImage | null = null;
+      let blank = false;
+      for (const edge of IMAGE_LIMITS.edges) {
+        const img = downscale(big.data, big.width, big.height, edge);
+        if (flat(img)) {
+          blank = true;
+          break;
+        }
+        for (const quality of IMAGE_LIMITS.qualities) {
+          const out = jpeg.encode({ data: img.data, width: img.width, height: img.height }, quality).data;
+          if (out.length <= IMAGE_LIMITS.maxBytes) {
+            done = { page, jpeg: new Uint8Array(out), width: img.width, height: img.height };
+            break;
+          }
+        }
+        if (done) break;
+      }
+      images.push(done ?? { page, error: blank ? 'no_image' : 'too_large' });
+    } catch {
+      images.push({ page, error: 'no_image' });
+    }
+    // Decoded images stay in pdf.js's per-page cache otherwise.
+    await pdf.getPage(page).then((p) => p.cleanup(), () => {});
+  }
+  await pdf.loadingTask.destroy();
+  return { ok: true, images };
+}
+
 async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   const url = new URL(import.meta.url.endsWith('.ts') ? './office.ts' : './office.js', import.meta.url);
   const { extractOffice, OfficeError } = (await import(url.href)) as typeof import('./office.js');
@@ -100,8 +205,8 @@ async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number):
 }
 
 if (parentPort) {
-  const { bytes, maxChars, kind } = workerData as { bytes: Uint8Array; maxChars: number; kind: DocKind };
-  (kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars)).then(
+  const { bytes, maxChars, kind, imagePages } = workerData as { bytes: Uint8Array; maxChars: number; kind: DocKind | 'pdf-images'; imagePages?: number[] };
+  (kind === 'pdf-images' ? runImages(bytes, imagePages ?? []) : kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars)).then(
     (result) => parentPort!.postMessage(result),
     // An unexpected exception is our bug, not a bad file: say so honestly.
     (err) => parentPort!.postMessage({ ok: false, reason: 'crash', message: (err as Error)?.name ?? 'Error' } satisfies WorkerResult),

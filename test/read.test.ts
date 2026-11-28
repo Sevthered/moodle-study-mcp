@@ -13,6 +13,7 @@ import { cleanPage, isGarbled, recombineAccents } from '../src/files/pdf-text.js
 import { parsePages, ranges, renderWindow, type ReadPage } from '../src/files/paging.js';
 import { FAKE_TOKEN, READINGS, startFakeMoodle, type FakeMoodle } from './fixtures/fake-moodle.js';
 import { makePdf, prose } from './fixtures/make-pdf.js';
+import jpeg from 'jpeg-js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
 
 type Result = { content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, any>; isError?: boolean };
@@ -106,13 +107,68 @@ describe('read_file', () => {
     expect(r.match(/^--- /gm)!.length).toBe(2); // page marker + end marker only
   });
 
+  it('attaches image-only pages as JPEGs, at most three per call; the next call continues at the fourth', async () => {
+    const r = await call('read_file', { cmid: 509, file: 'deck.pdf' });
+    expect(r.isError, text(r)).toBeFalsy();
+    const blocks = r.content as Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+    const imgs = blocks.filter((b) => b.type === 'image');
+    expect(imgs).toHaveLength(3);
+    for (const i of imgs) {
+      expect(i.mimeType).toBe('image/jpeg');
+      const jpg = Buffer.from(i.data!, 'base64');
+      expect(jpg.length).toBeLessThanOrEqual(180 * 1024);
+      // The fixture's stripes survive: both light and dark pixels, at the original 600x400.
+      const { data, width, height } = jpeg.decode(jpg);
+      expect([width, height]).toEqual([600, 400]);
+      let light = 0;
+      let dark = 0;
+      for (let p = 0; p < data.length; p += 4) (data[p]! > 200 ? light++ : data[p]! < 60 ? dark++ : 0);
+      expect(Math.min(light, dark)).toBeGreaterThan(data.length / 16);
+    }
+    const t = blocks[0]!.text!;
+    expect(t.split('\n')[0]).toMatch(/pages 1–4 of 6 .* next: read_file\(cmid=509, file="deck\.pdf", pages="5-6"\)$/);
+    expect(t).toContain('Pages shown as images below (no text layer): 2–4.');
+    expect(t).toContain('--- page 2: no text layer (scanned or image-only page); its image is attached ---');
+    const rest = await call('read_file', { cmid: 509, file: 'deck.pdf', pages: '5-6' });
+    expect((rest.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(2);
+    expect(text(rest).split('\n')[0]).toMatch(/end of file$/);
+    // One download: the bytes were kept for the images.
+    expect(fileCalls().filter((c) => c.url.includes('deck.pdf'))).toHaveLength(1);
+  });
+
+  it('a stencil-mask scan comes out as a readable black-on-white image, not a black square', async () => {
+    const r = await call('read_file', { cmid: 509, file: 'stencil.pdf' });
+    const img = (r.content as Array<{ type: string; data?: string }>).find((b) => b.type === 'image');
+    expect(img, text(r)).toBeDefined();
+    const { data } = jpeg.decode(Buffer.from(img!.data!, 'base64'));
+    let light = 0;
+    let dark = 0;
+    for (let i = 0; i < data.length; i += 4) (data[i]! > 200 ? light++ : data[i]! < 60 ? dark++ : 0);
+    expect(light).toBeGreaterThan(data.length / 16);
+    expect(dark).toBeGreaterThan(data.length / 16);
+  });
+
+  it('when the image job fails, the text still comes back and the pages say so', async () => {
+    const spy = vi.spyOn(Service.prototype, 'pageImages').mockRejectedValue(new Error('worker crashed'));
+    try {
+      const r = await call('read_file', { cmid: 509, file: 'deck.pdf' });
+      expect(r.isError, text(r)).toBeFalsy();
+      expect((r.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(0);
+      expect(text(r)).toContain('--- page 2: no text layer (scanned or image-only page); no usable image in it ---');
+      expect(text(r)).toContain('Title slide text');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('marks pages without text instead of skipping them, and says so in the header', async () => {
     const r = await read('scan.pdf');
     expect(r).toContain('Pages without readable text: 2, 4.');
     expect(r).toContain('--- page 1 ---\nExam instructions');
-    expect(r).toContain('--- page 2: no text layer (scanned or image-only page) ---');
+    // Its only image is 2x2 pixels: nothing worth attaching.
+    expect(r).toContain('--- page 2: no text layer (scanned or image-only page); no usable image in it ---');
     expect(r).toContain('--- page 3: blank ---');
-    expect(r).toMatch(/--- page 4: no text layer \(scanned or image-only page\); the little text found is below ---\n12/);
+    expect(r).toMatch(/--- page 4: no text layer \(scanned or image-only page\); no usable image in it; the little text found is below ---\n12/);
   });
 
   it('rejoins LaTeX split accents, but leaves a stray "´" in an ordinary document alone', async () => {
@@ -264,10 +320,22 @@ describe('PDF extraction (unit)', () => {
     expect(ranges([1, 2, 3, 5, 7, 8])).toBe('1–3, 5, 7–8');
   });
 
+  it('the re-render with image statuses keeps the window of the first render (review S4-3)', () => {
+    const img = { text: '', kind: 'image_only' as const, garbled: false };
+    const pages: ReadPage[] = [img, img, { text: 'x'.repeat(28_532), kind: 'text', garbled: false }, img];
+    const next = () => 'NEXT';
+    const first = renderWindow('f.pdf', pages, { maxChars: 30_000, maxImages: 3 }, next, 'NOTE');
+    for (const s of ['attached', 'none'] as const) {
+      const again = renderWindow('f.pdf', pages, { maxChars: 30_000, maxImages: 3, imageStatus: new Map(first.imagePages.map((p) => [p, s])) }, next, 'NOTE');
+      expect(again.imagePages).toEqual(first.imagePages);
+      expect(again.text.split('\n')[0]!.replace(/[\d,]+ chars/, '')).toBe(first.text.split('\n')[0]!.replace(/[\d,]+ chars/, ''));
+    }
+  });
+
   it('renderWindow never returns an empty window and never cuts a page except a single oversized one', () => {
     const pages: ReadPage[] = [5000, 5000, 5000].map((n) => ({ text: 'x'.repeat(n), kind: 'text', garbled: false }));
     const next = (a: { pages: string; offset?: number }) => `NEXT(${a.pages},${a.offset ?? ''})`;
-    const r = renderWindow('f.pdf', pages, { maxChars: 12_000 }, next, 'NOTE');
+    const r = renderWindow('f.pdf', pages, { maxChars: 12_000 }, next, 'NOTE').text;
     expect(r.split('\n')[0]).toContain('pages 1–2 of 3');
     expect(r.split('\n')[0]).toContain('NEXT(3,)');
     expect(r).toContain('x'.repeat(5000));

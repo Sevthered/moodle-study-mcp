@@ -1,6 +1,6 @@
 {
   "name": "moodle-study-mcp",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "description": "Local, read-only MCP server for the Moodle™ LMS — courses, deadlines, assignments and grades for students.",
   "type": "module",
   "license": "MIT",
@@ -28,6 +28,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/keyring": "^2.1.2",
     "fflate": "0.8.3",
+    "jpeg-js": "0.4.4",
     "playwright-core": "^1.65.1",
     "unpdf": "2.2.3",
     "zod": "^4.6.7"

@@ -69,6 +69,11 @@ export const READINGS: Record<string, { bytes: Buffer; mimetype: string }> = {
     bytes: makePdf([{ lines: ['Exam instructions', ...prose('s', 300)] }, { image: true }, {}, { image: true, lines: ['12'] }]),
     mimetype: 'application/pdf',
   },
+  'deck.pdf': {
+    bytes: makePdf([{ lines: ['Title slide text'] }, { image: true }, { image: true }, { image: true }, { image: true }, { image: true }], { imageSize: [600, 400] }),
+    mimetype: 'application/pdf',
+  },
+  'stencil.pdf': { bytes: makePdf([{ image: true }], { imageSize: [400, 300], imageMask: true }), mimetype: 'application/pdf' },
   'latex.pdf': {
     bytes: makePdf([{ lines: ['Matem\u00b4aticas aplicadas a la ingenier\u00b4ia', 'Tema 1: el espacio vectorial y su dimensi\u00b4on', 'Ejercicio: \u00bfcu\u00b4al es la soluci\u00b4on?'] }]),
     mimetype: 'application/pdf',

@@ -1,9 +1,9 @@
 import { Worker } from 'node:worker_threads';
 import { Limiter } from '../moodle/limiter.js';
 import { log } from '../log.js';
-import type { DocKind, RawPage, WorkerResult } from './extract-worker.js';
+import type { DocKind, PageImage, RawPage, WorkerResult } from './extract-worker.js';
 
-export type { DocKind, PageKind, RawPage } from './extract-worker.js';
+export type { DocKind, PageImage, PageKind, RawPage } from './extract-worker.js';
 
 /** Limits for one extraction (R8 §Safety). The input size is capped before download. */
 export const EXTRACT_LIMITS = { timeoutMs: 30_000, heapMb: 512, maxChars: 2_000_000 };
@@ -52,14 +52,31 @@ export function extractPdf(bytes: Uint8Array, limits: Partial<typeof EXTRACT_LIM
   return extract('pdf', bytes, limits);
 }
 
-export function extract(kind: DocKind, bytes: Uint8Array, limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<RawPage[]> {
+/**
+ * Text of every unit. The bytes are transferred to the worker, unless `keep`: then the worker gets a
+ * copy, made only when its turn comes (a queued call holds no extra copy).
+ */
+export async function extract(kind: DocKind, bytes: Uint8Array, limits: Partial<typeof EXTRACT_LIMITS> = {}, keep = false): Promise<RawPage[]> {
+  const l = { ...EXTRACT_LIMITS, ...limits };
   // One extraction at a time in the whole process: N parallel reads must not mean N x 512 MB heaps.
-  return EXTRACTIONS.run(() => extractOnce(kind, bytes, { ...EXTRACT_LIMITS, ...limits }));
+  const r = await EXTRACTIONS.run(() => runWorker(kind, kind, { bytes: keep ? bytes.slice() : bytes, maxChars: l.maxChars }, l));
+  if (!('pages' in r)) throw new PdfReadError('crash', message('crash', kind));
+  return r.pages;
+}
+
+/** JPEGs of the given PDF pages' largest images. The bytes are copied, so the caller keeps them. */
+export async function extractPageImages(bytes: Uint8Array, pages: number[], limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<PageImage[]> {
+  const r = await EXTRACTIONS.run(() => runWorker('pdf-images', 'pdf', { bytes: bytes.slice(), maxChars: 0, imagePages: pages }, { ...EXTRACT_LIMITS, ...limits }));
+  if (!('images' in r)) throw new PdfReadError('crash', message('crash', 'pdf'));
+  return r.images;
 }
 
 const EXTRACTIONS = new Limiter(1, 0);
 
-function extractOnce(kind: DocKind, bytes: Uint8Array, l: typeof EXTRACT_LIMITS): Promise<RawPage[]> {
+type Done = Extract<WorkerResult, { ok: true }>;
+
+function runWorker(job: DocKind | 'pdf-images', kind: DocKind, data: { bytes: Uint8Array; maxChars: number; imagePages?: number[] }, l: typeof EXTRACT_LIMITS): Promise<Done> {
+  const bytes = data.bytes;
   return new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn: () => void) => {
@@ -71,7 +88,7 @@ function extractOnce(kind: DocKind, bytes: Uint8Array, l: typeof EXTRACT_LIMITS)
     };
     const fail = (reason: PdfReadError['reason']) => done(() => reject(new PdfReadError(reason, message(reason, kind))));
     const worker = new Worker(WORKER_URL, {
-      workerData: { bytes, maxChars: l.maxChars, kind },
+      workerData: { ...data, kind: job },
       transferList: [bytes.buffer as ArrayBuffer],
       resourceLimits: { maxOldGenerationSizeMb: l.heapMb },
       stdout: true,
@@ -81,7 +98,7 @@ function extractOnce(kind: DocKind, bytes: Uint8Array, l: typeof EXTRACT_LIMITS)
     worker.stdout.resume();
     worker.stderr.resume();
     const timer = setTimeout(() => fail('timeout'), l.timeoutMs);
-    worker.on('message', (r: WorkerResult) => done(() => (r.ok ? resolve(r.pages) : reject(new PdfReadError(r.reason, message(r.reason, kind))))));
+    worker.on('message', (r: WorkerResult) => done(() => (r.ok ? resolve(r) : reject(new PdfReadError(r.reason, message(r.reason, kind))))));
     worker.on('error', (err: NodeJS.ErrnoException) => {
       // The code only (e.g. ERR_MODULE_NOT_FOUND for a broken bundle), never a path or PDF text.
       log('warn', `pdf worker failed: ${err.code ?? err.name}`);

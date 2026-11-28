@@ -30,6 +30,24 @@ export interface WindowRequest {
   /** Character offset inside the first page, only as a previous call gave it. */
   offset?: number;
   maxChars: number;
+  /** Image-only pages to attach as images; the window ends before one more (0 = none). */
+  maxImages?: number;
+  /** After extraction: whether each image page's image is attached. */
+  imageStatus?: Map<number, ImageStatus>;
+}
+
+/** Each status reads the same length in a marker, so the re-render keeps the first window. */
+export type ImageStatus = 'attached' | 'none' | 'too_large';
+const STATUS_TEXT: Record<ImageStatus, string> = {
+  attached: '; its image is attached',
+  none: '; no usable image in it',
+  too_large: '; image too big to send',
+};
+
+export interface Window {
+  text: string;
+  /** Image-only pages in the window whose images should be attached (at most maxImages). */
+  imagePages: number[];
 }
 
 /** How the next call is written for the model; filled in by the tool. */
@@ -46,12 +64,16 @@ export function parsePages(spec: string | undefined, total: number, unit: UnitNa
   return { from, to: Math.min(to, total) };
 }
 
-function marker(n: number, p: ReadPage, continuedFrom: number, unit: UnitName): string {
+function marker(n: number, p: ReadPage, continuedFrom: number, unit: UnitName, image?: ImageStatus): string {
   const id = `${unit.one} ${n}${p.label ? `: ${p.label}` : ''}`;
   if (continuedFrom > 0) return `--- ${id} (continued from character ${continuedFrom.toLocaleString('en')}) ---`;
   switch (p.kind) {
     case 'image_only':
-      return `--- ${id}: ${unit.one === 'page' ? 'no text layer (scanned or image-only page)' : 'no text (only images)'}${p.text ? '; the little text found is below' : ''} ---`;
+      return (
+        `--- ${id}: ${unit.one === 'page' ? 'no text layer (scanned or image-only page)' : 'no text (only images)'}` +
+        `${image ? STATUS_TEXT[image] : ''}` +
+        `${p.text ? '; the little text found is below' : ''} ---`
+      );
     case 'blank':
       return `--- ${id}: blank ---`;
     case 'extraction_gap':
@@ -77,9 +99,9 @@ export function ranges(nums: number[]): string {
   return out.join(', ');
 }
 
-export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest, next: NextCall, dataNote: string, unit: UnitName = PAGE): string {
+export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest, next: NextCall, dataNote: string, unit: UnitName = PAGE): Window {
   const total = pages.length;
-  if (total === 0) return `File "${name}" has no text.`;
+  if (total === 0) return { text: `File "${name}" has no text.`, imagePages: [] };
   const { from, to } = parsePages(req.pages, total, unit);
   const offset = req.offset ?? 0;
   const first = pages[from - 1]!;
@@ -93,10 +115,21 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   let used = 0;
   let last = from - 1;
   let cut: { page: number; offset: number } | null = null;
+  const imagePages: number[] = [];
+  const maxImages = req.maxImages ?? 0;
   for (let n = from; n <= to; n++) {
     const p = pages[n - 1]!;
+    if (maxImages > 0 && p.kind === 'image_only') {
+      // At most maxImages images per call: the window ends before the next image page. In the
+      // re-render, an image page without a status was not in the first window: end there too.
+      if (imagePages.length >= maxImages || (req.imageStatus && !req.imageStatus.has(n))) break;
+      imagePages.push(n);
+    }
     const start = n === from ? offset : 0;
-    const head = marker(n, p, start, unit);
+    // Before images are made, size the marker as "attached": both statuses are the same length, so
+    // the re-render with real statuses keeps exactly this window.
+    const status = req.imageStatus ? req.imageStatus.get(n) : maxImages > 0 && p.kind === 'image_only' ? 'attached' : undefined;
+    const head = marker(n, p, start, unit, status);
     const body = p.text.slice(start);
     const size = head.length + 1 + body.length + 2;
     if (used + size > budget) {
@@ -132,13 +165,17 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   else nextText = 'end of file';
 
   const shown = cut && cut.page === from && last === from ? `${unit.one} ${from} (part)` : from === last ? `${unit.one} ${from}` : `${unit.many} ${from}\u2013${last}`;
+  const attached = imagePages.filter((n) => n <= last && req.imageStatus?.get(n) === 'attached');
   const noText: number[] = [];
-  for (let n = from; n <= last; n++) if (['image_only', 'extraction_gap', 'damaged'].includes(pages[n - 1]!.kind)) noText.push(n);
+  for (let n = from; n <= last; n++) if (['image_only', 'extraction_gap', 'damaged'].includes(pages[n - 1]!.kind) && !attached.includes(n)) noText.push(n);
   const notes: string[] = [];
+  const list = (nums: number[]) => {
+    const l = ranges(nums);
+    return l.length > 400 ? `${l.slice(0, l.lastIndexOf(',', 400))}, \u2026 (${nums.length} ${unit.many} in all)` : l;
+  };
+  if (attached.length) notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} shown as images below (no text layer): ${list(attached)}. Read them from the images.`);
   if (noText.length) {
-    let list = ranges(noText);
-    if (list.length > 400) list = `${list.slice(0, list.lastIndexOf(',', 400))}, \u2026 (${noText.length} ${unit.many} in all)`;
-    notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} without readable text: ${list}. Their content is not in this text; to see them, the student can download_file it and drag the file into the chat.`);
+    notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} without readable text: ${list(noText)}. Their content is not in this text; to see them, the student can download_file it and drag the file into the chat.`);
   }
   const content = `${blocks.join('\n\n')}\n\n${END_MARK}`;
   const rest = [...notes, dataNote, '', content].join('\n');
@@ -146,7 +183,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   // The count in the header is the whole result, header included.
   let chars = rest.length + 1 + head(0).length;
   chars += head(chars).length - head(0).length;
-  return `${head(chars)}\n${rest}`;
+  return { text: `${head(chars)}\n${rest}`, imagePages: imagePages.filter((n) => n <= last) };
 }
 
 /** Header, notes, data line and closing line; FRAME bounds them so the result stays within max_chars. */

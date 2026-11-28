@@ -35,15 +35,29 @@ const padded = (pw: string) => Buffer.concat([Buffer.from(pw, 'latin1'), PAD]).s
 const md5 = (...b: Buffer[]) => crypto.createHash('md5').update(Buffer.concat(b)).digest();
 const esc = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`);
 
-export function makePdf(pages: PageSpec[], opts: { userPassword?: string } = {}): Buffer {
+export function makePdf(pages: PageSpec[], opts: { userPassword?: string; imageSize?: [number, number]; imageMask?: boolean } = {}): Buffer {
   const objs: Array<string | Buffer> = [];
   const add = (o: string | Buffer) => (objs.push(o), objs.length);
   const catalog = add('');
   const pagesObj = add('');
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
-  const pixels = Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+  // A stripe pattern ("scanned page"), 2x2 by default.
+  const [iw, ih] = opts.imageSize ?? [2, 2];
+  let pixels: Buffer;
+  let dict: string;
+  if (opts.imageMask) {
+    // A 1-bit stencil mask, as monochrome scanners write: the drawing is only in which bits are set.
+    const row = Math.ceil(iw / 8);
+    pixels = Buffer.alloc(row * ih);
+    for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) if (((x >> 3) + (y >> 3)) % 2) pixels[y * row + (x >> 3)]! |= 0x80 >> (x & 7);
+    dict = `/ImageMask true /BitsPerComponent 1`;
+  } else {
+    pixels = Buffer.alloc(iw * ih * 3);
+    for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) pixels.fill(((x >> 3) + (y >> 3)) % 2 ? 230 : 20, (y * iw + x) * 3, (y * iw + x) * 3 + 3);
+    dict = `/ColorSpace /DeviceRGB /BitsPerComponent 8`;
+  }
   const image = add(
-    Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${pixels.length} >>\nstream\n`, 'latin1'), pixels, Buffer.from('\nendstream', 'latin1')]),
+    Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} ${dict} /Length ${pixels.length} >>\nstream\n`, 'latin1'), pixels, Buffer.from('\nendstream', 'latin1')]),
   );
   const kids: number[] = [];
   for (const p of pages) {

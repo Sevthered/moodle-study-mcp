@@ -7,7 +7,7 @@ import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
 import { FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
 import { saveDownload } from './files/save.js';
-import { extract } from './files/extract.js';
+import { extract, extractPageImages } from './files/extract.js';
 import { docKind } from './files/kinds.js';
 import { cleanPage, isGarbled, recombineAccents } from './files/pdf-text.js';
 import type { ReadPage } from './files/paging.js';
@@ -115,6 +115,8 @@ export class Service {
   private readonly cache = new TtlCache();
   /** read_file page texts: at most 8 files (up to ~4 MB each at the 2M-char cap). */
   private readonly readCache = new TtlCache(Date.now, 8);
+  /** PDF bytes kept for page images: at most 2 files (up to 64 MB each). */
+  private readonly bytesCache = new TtlCache(Date.now, 2);
   private readonly clients = new Map<string, { token: string; client: MoodleClient }>();
   private readonly limiters = new Map<string, Limiter>();
 
@@ -538,7 +540,8 @@ export class Service {
    * The text of one listed PDF, page by page. The whole file is extracted once (in a worker) and the
    * page texts are cached for 10 minutes, so later windows need no new download. Bytes are not kept.
    */
-  async readFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
+  /** Listing checks, format and cache key shared by readFile and pageImages. */
+  private async readable(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
     const { site, entry } = await this.fileRef(alias, ref);
     await this.downloadable(site, entry);
     const name = fileName(entry);
@@ -548,33 +551,49 @@ export class Service {
       throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB; read_file reads files up to ${READ_MAX_BYTES / 1_048_576} MB. Use download_file instead.`);
     }
     const key = `${site.wwwroot}|read|${String(entry.fileurl)}|${String(entry.timemodified)}|${String(size)}`;
-    const client = await this.client(site);
+    return { site, entry, name, kind, key, client: await this.client(site) };
+  }
+
+  /** The whole file in one buffer (never three copies of a 64 MB file at once). */
+  private async fileBytes(client: MoodleClient, fileurl: string): Promise<Uint8Array> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      await client.download(fileurl, {
+        maxBytes: READ_MAX_BYTES,
+        write: (c) => {
+          chunks.push(c);
+          size += c.byteLength;
+        },
+      });
+    } catch (err) {
+      // The listing gave no size, or a wrong one.
+      if (err instanceof FileTooLargeError) throw new Error(`The file is over the ${READ_MAX_BYTES / 1_048_576} MB that read_file reads. Use download_file instead.`);
+      throw err;
+    }
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks.splice(0)) {
+      bytes.set(c, at);
+      at += c.byteLength;
+    }
+    return bytes;
+  }
+
+  /**
+   * The text of one listed file, unit by unit. The whole file is extracted once (in a worker) and
+   * the texts are cached for 10 minutes. The bytes are kept (at most two files) only for a PDF with
+   * image-only pages, so their images can be made without a new download.
+   */
+  async readFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
+    const { site, entry, name, kind, key, client } = await this.readable(alias, ref);
     // The cached load is shared by concurrent callers, so it takes no single caller's cancel signal.
     const pages = await this.forgetListingIfGone(site, () => this.readCache.get(key, TTL.contents, async (): Promise<ReadPage[]> => {
       const started = Date.now();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        await client.download(String(entry.fileurl), {
-          maxBytes: READ_MAX_BYTES,
-          write: (c) => {
-            chunks.push(c);
-            size += c.byteLength;
-          },
-        });
-      } catch (err) {
-        // The listing gave no size, or a wrong one.
-        if (err instanceof FileTooLargeError) throw new Error(`The file is over the ${READ_MAX_BYTES / 1_048_576} MB that read_file reads. Use download_file instead.`);
-        throw err;
-      }
-      // One copy, transferred to the worker: never three copies of a 64 MB file at once.
-      const bytes = new Uint8Array(size);
-      let at = 0;
-      for (const c of chunks.splice(0)) {
-        bytes.set(c, at);
-        at += c.byteLength;
-      }
-      const raw = await extract(kind, bytes);
+      const bytes = await this.fileBytes(client, String(entry.fileurl));
+      // The worker gets its own copy only when the bytes may be needed again for page images.
+      const raw = await extract(kind, bytes, {}, kind === 'pdf');
+      if (kind === 'pdf' && raw.some((p) => p.kind === 'image_only')) await this.bytesCache.get(key, TTL.contents, async () => bytes);
       // PDF text needs the accent and whitespace clean-up; Office and text files keep their layout
       // (indentation in code, tabs), only normalised to NFC.
       const texts = kind === 'pdf' ? recombineAccents(raw.map((p) => p.text)).map(cleanPage) : raw.map((p) => trimLineEnds(p.text.normalize('NFC')));
@@ -584,6 +603,18 @@ export class Service {
       return out;
     }));
     return { site, name, kind, pages };
+  }
+
+  /** JPEGs of image-only PDF pages (read_file attaches at most three per call). */
+  async pageImages(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, pages: number[]) {
+    const { site, entry, kind, key, client } = await this.readable(alias, ref);
+    if (kind !== 'pdf' || !pages.length) return [];
+    const started = Date.now();
+    const bytes = await this.forgetListingIfGone(site, () => this.bytesCache.get(key, TTL.contents, () => this.fileBytes(client, String(entry.fileurl))));
+    const images = await extractPageImages(bytes, pages);
+    const sizes = images.map((i) => ('jpeg' in i ? i.jpeg.length : 0));
+    log('info', `page images: ${sizes.filter(Boolean).length}/${pages.length}, ${sizes.reduce((a, b) => a + b, 0)} bytes in ${Date.now() - started} ms`);
+    return images;
   }
 
   /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
@@ -701,5 +732,6 @@ export class Service {
     this.clients.delete(site.wwwroot);
     this.cache.clearPrefix(`${site.wwwroot}|`);
     this.readCache.clearPrefix(`${site.wwwroot}|`);
+    this.bytesCache.clearPrefix(`${site.wwwroot}|`);
   }
 }

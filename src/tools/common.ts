@@ -15,7 +15,11 @@ export const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: t
  */
 export const MAX_TEXT = 40_000;
 
-export type ToolResult = { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+export type ToolResult = {
+  content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+};
 
 export function fail(err: unknown): ToolResult {
   const message = redact(err instanceof Error ? err.message : String(err));
