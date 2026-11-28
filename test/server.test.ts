@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import { createServer } from '../src/server.js';
+import { VERSION, createServer } from '../src/server.js';
 import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
@@ -80,8 +80,11 @@ describe('MCP server', () => {
       'remove_site',
     ]);
     // Claude Desktop shows the manifest's list; it must match what the server registers.
-    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'manifest.json'), 'utf8')) as { tools: Array<{ name: string }> };
+    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'manifest.json'), 'utf8')) as { version: string; tools: Array<{ name: string }> };
     expect(manifest.tools.map((t) => t.name).sort()).toEqual(Object.keys(byName).sort());
+    // Desktop skips a same-version reinstall silently, so every bundle change needs a bump in all three places.
+    const pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
+    expect([manifest.version, pkg.version]).toEqual([VERSION, VERSION]);
     for (const name of ['list_courses', 'get_course_contents', 'get_course_item', 'get_grades', 'get_submission_status', 'get_upcoming_deadlines', 'list_assignments']) {
       expect(byName[name]!.annotations, name).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     }
