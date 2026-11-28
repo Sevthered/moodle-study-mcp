@@ -7,7 +7,7 @@ import { DATA_NOTE, READ, guarded, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 import { registerFileTools } from './tools/files.js';
 
-export const VERSION = '0.0.6';
+export const VERSION = '0.0.8';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle: courses, course contents, deadlines, assignments, submission status and grades.
 - Start with list_sites. If no site is configured, call add_site (UAB students: preset "uab").
