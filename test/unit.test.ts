@@ -254,6 +254,21 @@ describe('MoodleClient', () => {
   });
 });
 
+describe('TtlCache', () => {
+  it('drops the oldest entries past maxEntries', async () => {
+    const c = new TtlCache(Date.now, 2);
+    let loads = 0;
+    const load = async () => ++loads;
+    await c.get('a', 1000, load);
+    await c.get('b', 1000, load);
+    await c.get('c', 1000, load);
+    await c.get('b', 1000, load);
+    expect(loads).toBe(3);
+    await c.get('a', 1000, load);
+    expect(loads).toBe(4);
+  });
+});
+
 describe('Limiter', () => {
   it('never runs more than 2 at once', async () => {
     const l = new Limiter(2, 0);

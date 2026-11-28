@@ -4,9 +4,12 @@ import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSour
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
-import { FileGoneError, MoodleError, NotSignedInError } from './moodle/errors.js';
+import { FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
 import { saveDownload } from './files/save.js';
+import { extractPdf } from './files/extract.js';
+import { cleanPage, isGarbled, recombineAccents } from './files/pdf-text.js';
+import type { ReadPage } from './files/paging.js';
 import { log } from './log.js';
 import { PRESETS, currentAcademicYear, isAcademicYear, type LoginMethod } from './presets.js';
 import { Limiter } from './moodle/limiter.js';
@@ -67,6 +70,8 @@ export type CourseStatus = 'current' | 'past' | 'future' | 'all';
 const CLASSIFICATION: Record<CourseStatus, string> = { current: 'inprogress', past: 'past', future: 'future', all: 'allincludinghidden' };
 
 const DAY = 86_400;
+/** read_file input cap (D16 V4: fixed; the largest campus file is 44 MB). */
+export const READ_MAX_BYTES = 64 * 1_048_576;
 /** How far back get_upcoming_deadlines looks for overdue work. */
 export const OVERDUE_DAYS = 30;
 /** Moodle's limitnum for action events (its own maximum is 50). */
@@ -99,6 +104,8 @@ export class Service {
   private readonly browserLogin: (opts: BrowserLoginOptions) => Promise<string>;
   private readonly limiterFactory: () => Limiter;
   private readonly cache = new TtlCache();
+  /** read_file page texts: at most 8 files (up to ~4 MB each at the 2M-char cap). */
+  private readonly readCache = new TtlCache(Date.now, 8);
   private readonly clients = new Map<string, { token: string; client: MoodleClient }>();
   private readonly limiters = new Map<string, Limiter>();
 
@@ -492,7 +499,7 @@ export class Service {
     const listed = entries.filter(isListedFile);
     const matches = listed.filter((f) => fileName(f) === ref.file);
     if (new Set(matches.map((f) => String(f.fileurl))).size > 1) {
-      throw new Error(`Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so download_file cannot tell them apart. Open them in Moodle instead.`);
+      throw new Error(`Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so this tool cannot tell them apart. Open them in Moodle instead.`);
     }
     const entry = matches[0];
     if (!entry) {
@@ -507,10 +514,8 @@ export class Service {
     return { site, courseId, entry };
   }
 
-  /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
-  async downloadFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, signal?: AbortSignal) {
-    const settings = downloadSettings();
-    const { site, courseId, entry } = await this.fileRef(alias, ref);
+  /** Checks shared by download_file and read_file, before any file request. */
+  private async downloadable(site: Site, entry: Record<string, unknown>): Promise<void> {
     if (!(await this.siteInfo(site)).downloadfiles) {
       throw new Error(`${site.alias} does not allow downloading files through the Moodle app, so this tool cannot fetch them. Open the file in Moodle instead.`);
     }
@@ -518,6 +523,66 @@ export class Service {
       throw new Error('That file is stored in an external repository, not in Moodle; open it in Moodle instead.');
     }
     if (typeof entry.fileurl !== 'string' || !entry.fileurl) throw new Error('Moodle listed that file without a download address.');
+  }
+
+  /**
+   * The text of one listed PDF, page by page. The whole file is extracted once (in a worker) and the
+   * page texts are cached for 10 minutes, so later windows need no new download. Bytes are not kept.
+   */
+  async readFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
+    const { site, entry } = await this.fileRef(alias, ref);
+    await this.downloadable(site, entry);
+    const name = fileName(entry);
+    const mimetype = typeof entry.mimetype === 'string' ? entry.mimetype : '';
+    if (mimetype !== 'application/pdf' && !/\.pdf$/i.test(name)) {
+      throw new Error(`read_file reads PDF files only for now; this file is ${mimetype || 'not a PDF'}. Use download_file to save it to the computer.`);
+    }
+    const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
+    if (size !== null && size > READ_MAX_BYTES) {
+      throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB; read_file reads files up to ${READ_MAX_BYTES / 1_048_576} MB. Use download_file instead.`);
+    }
+    const key = `${site.wwwroot}|read|${String(entry.fileurl)}|${String(entry.timemodified)}|${String(size)}`;
+    const client = await this.client(site);
+    // The cached load is shared by concurrent callers, so it takes no single caller's cancel signal.
+    const pages = await this.forgetListingIfGone(site, () => this.readCache.get(key, TTL.contents, async (): Promise<ReadPage[]> => {
+      const started = Date.now();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        await client.download(String(entry.fileurl), {
+          maxBytes: READ_MAX_BYTES,
+          write: (c) => {
+            chunks.push(c);
+            size += c.byteLength;
+          },
+        });
+      } catch (err) {
+        // The listing gave no size, or a wrong one.
+        if (err instanceof FileTooLargeError) throw new Error(`The file is over the ${READ_MAX_BYTES / 1_048_576} MB that read_file reads. Use download_file instead.`);
+        throw err;
+      }
+      // One copy, transferred to the worker: never three copies of a 64 MB file at once.
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const c of chunks.splice(0)) {
+        bytes.set(c, at);
+        at += c.byteLength;
+      }
+      const raw = await extractPdf(bytes);
+      const texts = recombineAccents(raw.map((p) => p.text)).map(cleanPage);
+      const out = raw.map((p, i) => ({ text: texts[i]!, kind: p.kind, garbled: p.kind === 'text' && isGarbled(texts[i]!), cut: p.cut }));
+      // Counts and timings only: never the name, the URL or any text.
+      log('info', `read: ${out.length} pages, ${texts.reduce((n, t) => n + t.length, 0)} chars in ${Date.now() - started} ms`);
+      return out;
+    }));
+    return { site, name, pages };
+  }
+
+  /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
+  async downloadFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, signal?: AbortSignal) {
+    const settings = downloadSettings();
+    const { site, courseId, entry } = await this.fileRef(alias, ref);
+    await this.downloadable(site, entry);
     const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
     const limitMb = Math.round(settings.maxBytes / 1_048_576);
     if (size !== null && size > settings.maxBytes) {
@@ -528,7 +593,7 @@ export class Service {
     const name = fileName(entry);
     const client = await this.client(site);
     const started = Date.now();
-    try {
+    return this.forgetListingIfGone(site, async () => {
       const saved = await saveDownload({
         root: settings.dir,
         createRoot: settings.isDefault,
@@ -541,8 +606,14 @@ export class Service {
       // Sizes and timings only: never the path, the URL or the token.
       log('info', `download: ${saved.already ? 'already present' : `${saved.bytes} bytes in ${Date.now() - started} ms`}`);
       return { site, name, ...saved };
+    });
+  }
+
+  /** A 404 means the listing is stale: forget it so the next listing call asks Moodle again. */
+  private async forgetListingIfGone<T>(site: Site, body: () => Promise<T>): Promise<T> {
+    try {
+      return await body();
     } catch (err) {
-      // The listing is stale: forget it so the next listing call asks Moodle again.
       if (err instanceof FileGoneError) {
         this.cache.clearPrefix(`${site.wwwroot}|core_course_get_contents|`);
         this.cache.clearPrefix(`${site.wwwroot}|mod_`);
@@ -621,5 +692,6 @@ export class Service {
   private forget(site: Site) {
     this.clients.delete(site.wwwroot);
     this.cache.clearPrefix(`${site.wwwroot}|`);
+    this.readCache.clearPrefix(`${site.wwwroot}|`);
   }
 }

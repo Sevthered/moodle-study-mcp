@@ -1,6 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { makePdf, prose } from './make-pdf.js';
 
 /**
  * A tiny fake Moodle + CAS for tests. Data is anonymised and invented. It serves:
@@ -60,6 +61,27 @@ export function fileBytes(path: string, size: number): Buffer {
 
 const T = 1788220800;
 const pf = (wwwroot: string, rest: string) => `${wwwroot}/webservice/pluginfile.php/${rest}`;
+/** Real PDFs (invented text) in the "Readings" folder, cmid 509, for read_file. */
+export const READINGS: Record<string, { bytes: Buffer; mimetype: string }> = {
+  'notes.pdf': { bytes: makePdf(Array.from({ length: 6 }, (_, i) => ({ lines: [`Chapter ${i + 1}`, ...prose(`c${i}`, 8000)] }))), mimetype: 'application/pdf' },
+  'scan.pdf': {
+    bytes: makePdf([{ lines: ['Exam instructions', ...prose('s', 300)] }, { image: true }, {}, { image: true, lines: ['12'] }]),
+    mimetype: 'application/pdf',
+  },
+  'latex.pdf': {
+    bytes: makePdf([{ lines: ['Matem\u00b4aticas aplicadas a la ingenier\u00b4ia', 'Tema 1: el espacio vectorial y su dimensi\u00b4on', 'Ejercicio: \u00bfcu\u00b4al es la soluci\u00b4on?'] }]),
+    mimetype: 'application/pdf',
+  },
+  'catalan.pdf': {
+    bytes: makePdf([{ lines: ['A l\u00b4aula de Matem\u00e0tiques, la classe \u00e9s a les nou.', 'Per\u00f2 el dimecres la classe \u00e9s a l\u00b4aula 3, al costat de l\u00b4escola.'] }]),
+    mimetype: 'application/pdf',
+  },
+  'huge.pdf': { bytes: makePdf([{ fontSize: 0.5, lines: prose('h', 45000) }, { lines: ['After the huge page'] }]), mimetype: 'application/pdf' },
+  'locked.pdf': { bytes: makePdf([{ lines: ['Secret'] }], { userPassword: 'pw' }), mimetype: 'application/pdf' },
+  'broken.pdf': { bytes: Buffer.from('%PDF-1.4\nthis is not really a pdf\n'), mimetype: 'application/pdf' },
+  'slides.pptx': { bytes: Buffer.from('PK not really a pptx'), mimetype: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
+};
+
 /** Files the fake serves, by path after pluginfile.php: size and mimetype. */
 const SERVED: Record<string, { size: number; mimetype: string }> = {
   '7/mod_resource/content/0/syllabus.pdf': { size: 204800, mimetype: 'application/pdf' },
@@ -70,6 +92,7 @@ const SERVED: Record<string, { size: number; mimetype: string }> = {
   '10/mod_assign/introattachment/0/sheet1.pdf': { size: 1000, mimetype: 'application/pdf' },
   '10/assignsubmission_file/submission_files/1/answers.pdf': { size: 3000, mimetype: 'application/pdf' },
   '10/assignfeedback_file/feedback_files/3/marked.pdf': { size: 2500, mimetype: 'application/pdf' },
+  ...Object.fromEntries(Object.entries(READINGS).map(([name, r]) => [`13/mod_folder/content/0/${name}`, { size: r.bytes.length, mimetype: r.mimetype }])),
 };
 
 const COURSES = [
@@ -136,6 +159,13 @@ function contents(wwwroot: string) {
           ],
         },
         {
+          id: 509, name: 'Readings', modname: 'folder', uservisible: true, dates: [],
+          contents: Object.entries(READINGS).map(([name, r]) => ({
+            type: 'file', filename: name, filepath: '/', filesize: r.bytes.length, mimetype: r.mimetype, timemodified: T,
+            fileurl: pf(wwwroot, `13/mod_folder/content/0/${name}?forcedownload=1`),
+          })),
+        },
+        {
           id: 508, name: 'Handbook', modname: 'book', uservisible: true, dates: [],
           contents: [
             { type: 'content', filename: 'structure', filepath: '/', filesize: 0, content: '[{"title":"Chapter 1","href":"11/index.html"}]' },
@@ -157,6 +187,7 @@ const CM: Record<number, { course: number; modname: string; instance: number; na
   506: { course: 101, modname: 'url', instance: 74, name: 'Course site' },
   507: { course: 101, modname: 'folder', instance: 75, name: 'Lab material' },
   508: { course: 101, modname: 'book', instance: 76, name: 'Handbook' },
+  509: { course: 101, modname: 'folder', instance: 77, name: 'Readings' },
   601: { course: 102, modname: 'assign', instance: 9002, name: 'Group project' },
 };
 
@@ -384,7 +415,8 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
         res.writeHead(404, { 'content-type': 'text/html' });
         return res.end('<p>Not found</p>');
       }
-      const bytes = fileBytes(key, file.size);
+      const reading = key.startsWith('13/mod_folder/content/0/') ? READINGS[key.slice('13/mod_folder/content/0/'.length)] : undefined;
+      const bytes = reading ? reading.bytes : fileBytes(key, file.size);
       res.writeHead(200, {
         'content-type': file.mimetype,
         'content-length': String(bytes.length),
@@ -486,7 +518,12 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
             },
           ],
         },
-        mod_folder_get_folders_by_courses: { folders: [{ coursemodule: 507, course: 101, name: 'Lab material', intro: '', introfiles: [] }] },
+        mod_folder_get_folders_by_courses: {
+          folders: [
+            { coursemodule: 507, course: 101, name: 'Lab material', intro: '', introfiles: [] },
+            { coursemodule: 509, course: 101, name: 'Readings', intro: '', introfiles: [] },
+          ],
+        },
         mod_book_get_books_by_courses: { books: [{ coursemodule: 508, course: 101, name: 'Handbook', intro: '', introfiles: [] }] },
         mod_url_get_urls_by_courses: { urls: [{ coursemodule: 506, course: 101, name: 'Course site', intro: '', externalurl: 'https://example.edu/course', parameters: 'a:2:{s:3:"uid";s:6:"userid";s:4:"mail";s:9:"useremail";}' }] },
         mod_forum_get_forums_by_courses: [{ cmid: 501, course: 101, name: 'Announcements', intro: '<p>News from teachers.</p>' }],

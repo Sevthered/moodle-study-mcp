@@ -19,7 +19,8 @@ export type ToolResult = { content: Array<{ type: 'text'; text: string }>; struc
 
 export function fail(err: unknown): ToolResult {
   const message = redact(err instanceof Error ? err.message : String(err));
-  log('warn', `tool error: ${message}`);
+  // The message can name course files or quote Moodle; the log gets the error class only.
+  log('warn', `tool error: ${err instanceof Error ? err.name : 'Error'}`);
   return { content: [{ type: 'text', text: message }], isError: true };
 }
 

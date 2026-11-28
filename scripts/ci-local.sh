@@ -20,6 +20,17 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
   | MOODLE_STUDY_CONFIG_DIR="$TMP/cfg" node "$TMP/b/dist/index.js" 2>/dev/null | head -c 2000 > "$TMP/out.json" || true
 grep -q '"serverInfo":{"name":"moodle-study-mcp"' "$TMP/out.json"
 
+step "bundle smoke (PDF text through the bundled worker)"
+# A file, not --input-type/-e: worker threads inherit those flags and refuse to start.
+cat > "$TMP/pdf-smoke.mjs" <<SMOKE
+const { makePdf } = await import('$PWD/test/fixtures/make-pdf.ts');
+const { extractPdf } = await import('$TMP/b/dist/files/extract.js');
+const pages = await extractPdf(new Uint8Array(makePdf([{ lines: ['Bundle smoke: matem\u00e0tiques'] }])));
+if (pages[0]?.text.trim() !== 'Bundle smoke: matem\u00e0tiques') { console.error('unexpected text'); process.exit(1); }
+console.log('bundled worker extracts text');
+SMOKE
+node "$TMP/pdf-smoke.mjs"
+
 step "no secrets or personal data staged"
 # Tokens are 32 letters/digits, private tokens 64. Known fixture values and Moodle field names are allowed.
 ADDED=$(git diff --cached -U0 -- . ':(exclude)package-lock.json' | grep -E '^\+' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE|submissiongroupmemberswhoneedtosubmit' || true)

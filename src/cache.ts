@@ -2,7 +2,11 @@
 export class TtlCache {
   private readonly entries = new Map<string, { expires: number; value: Promise<unknown> }>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    /** Oldest entries are dropped past this many (e.g. read_file texts, up to ~4 MB each). */
+    private readonly maxEntries = Infinity,
+  ) {}
 
   async get<T>(key: string, ttlMs: number, load: () => Promise<T>, refresh = false): Promise<T> {
     const hit = this.entries.get(key);
@@ -10,7 +14,9 @@ export class TtlCache {
     this.prune();
     const value = load();
     const entry = { expires: this.now() + ttlMs, value: value as Promise<unknown> };
+    this.entries.delete(key);
     this.entries.set(key, entry);
+    while (this.entries.size > this.maxEntries) this.entries.delete(this.entries.keys().next().value!);
     // Drop a failed load, but never a newer entry that replaced it meanwhile.
     value.catch(() => {
       if (this.entries.get(key) === entry) this.entries.delete(key);

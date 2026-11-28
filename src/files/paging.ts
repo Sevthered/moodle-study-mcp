@@ -1,0 +1,149 @@
+/**
+ * Turns a read document (one entry per page) into one text block for read_file: a header line
+ * with the window, the size and the exact next call, then every page in the window with a marker —
+ * pages without text are never skipped silently.
+ */
+import type { PageKind } from './extract.js';
+
+export interface ReadPage {
+  text: string;
+  kind: PageKind;
+  garbled: boolean;
+  /** Text cut at the file's character cap. */
+  cut?: boolean;
+}
+
+export const READ_CHARS = { default: 30_000, max: 40_000, min: 2_000 } as const;
+
+export interface WindowRequest {
+  /** "7" or "7-12" (1-based, inclusive); default: from page 1 to the end. */
+  pages?: string;
+  /** Character offset inside the first page, only as a previous call gave it. */
+  offset?: number;
+  maxChars: number;
+}
+
+/** How the next call is written for the model; filled in by the tool. */
+export type NextCall = (args: { pages: string; offset?: number }) => string;
+
+export function parsePages(spec: string | undefined, total: number): { from: number; to: number } {
+  if (spec === undefined || spec.trim() === '') return { from: 1, to: total };
+  const m = /^\s*(\d+)\s*(?:[-–]\s*(\d+)?\s*)?$/.exec(spec);
+  if (!m) throw new Error(`pages must look like "7" or "7-12", got "${spec}".`);
+  const from = Number(m[1]);
+  const to = m[2] !== undefined ? Number(m[2]) : spec.includes('-') || spec.includes('–') ? total : from;
+  if (from < 1 || to < from) throw new Error(`pages "${spec}" is not a valid range.`);
+  if (from > total) throw new Error(`The file has ${total} page(s); page ${from} does not exist.`);
+  return { from, to: Math.min(to, total) };
+}
+
+function marker(n: number, p: ReadPage, continuedFrom: number): string {
+  if (continuedFrom > 0) return `--- page ${n} (continued from character ${continuedFrom.toLocaleString('en')}) ---`;
+  switch (p.kind) {
+    case 'image_only':
+      return `--- page ${n}: no text layer (scanned or image-only page)${p.text ? '; the little text found is below' : ''} ---`;
+    case 'blank':
+      return `--- page ${n}: blank ---`;
+    case 'extraction_gap':
+      return `--- page ${n}: draws text that could not be extracted (font without a character map) ---`;
+    case 'not_extracted':
+      return `--- page ${n}: not read (the file holds more text than read_file handles) ---`;
+    case 'damaged':
+      return `--- page ${n}: could not be read (damaged page) ---`;
+    default:
+      return `--- page ${n}${p.garbled ? ' (some characters could not be decoded)' : ''}${p.cut ? ' (cut: the file holds more text than read_file handles)' : ''} ---`;
+  }
+}
+
+/** Compact ranges: [3,4,5,9] → "3–5, 9". */
+export function ranges(nums: number[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < nums.length; i++) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j]! + 1) j++;
+    out.push(i === j ? `${nums[i]}` : `${nums[i]}–${nums[j]}`);
+    i = j;
+  }
+  return out.join(', ');
+}
+
+export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest, next: NextCall, dataNote: string): string {
+  const total = pages.length;
+  if (total === 0) return `File "${name}" has no pages.`;
+  const { from, to } = parsePages(req.pages, total);
+  const offset = req.offset ?? 0;
+  const first = pages[from - 1]!;
+  if (offset !== 0 && (offset < 0 || offset >= first.text.length)) {
+    throw new Error(`offset ${offset} is outside page ${from}. Use the offset a previous read_file call gave, or leave it out.`);
+  }
+
+  // The header, notes and closing line take at most FRAME characters; the pages get the rest.
+  const budget = Math.max(1000, req.maxChars - FRAME);
+  const blocks: string[] = [];
+  let used = 0;
+  let last = from - 1;
+  let cut: { page: number; offset: number } | null = null;
+  for (let n = from; n <= to; n++) {
+    const p = pages[n - 1]!;
+    const start = n === from ? offset : 0;
+    const head = marker(n, p, start);
+    const body = p.text.slice(start);
+    const size = head.length + 1 + body.length + 2;
+    if (used + size > budget) {
+      if (n === from) {
+        // One page larger than the whole window: send its first part, cut at a line or a space.
+        const room = Math.max(500, budget - head.length - 2);
+        let end = body.lastIndexOf('\n', room);
+        if (end < room * 0.8) end = body.lastIndexOf(' ', room);
+        let skip = 1; // the newline or space itself is dropped, not repeated in the next part
+        if (end < room * 0.8) {
+          end = room;
+          skip = 0;
+          // Never split a surrogate pair (maths letters live above U+FFFF).
+          const c = body.charCodeAt(end - 1);
+          if (c >= 0xd800 && c <= 0xdbff) end -= 1;
+        }
+        blocks.push(`${head}\n${escapeMarkers(body.slice(0, end))}`);
+        used += head.length + 1 + end + 2;
+        cut = { page: n, offset: start + end + skip };
+        last = n;
+      }
+      break;
+    }
+    blocks.push(body ? `${head}\n${escapeMarkers(body)}` : head);
+    used += size;
+    last = n;
+  }
+
+  let nextText: string;
+  if (cut) nextText = `next: ${next({ pages: cut.page === to ? `${cut.page}` : `${cut.page}-${to}`, offset: cut.offset })}`;
+  else if (last < to) nextText = `next: ${next({ pages: last + 1 === to ? `${to}` : `${last + 1}-${to}` })}`;
+  else if (to < total) nextText = `end of the requested pages (the file continues to page ${total})`;
+  else nextText = 'end of file';
+
+  const shown = cut && cut.page === from && last === from ? `page ${from} (part)` : from === last ? `page ${from}` : `pages ${from}\u2013${last}`;
+  const noText: number[] = [];
+  for (let n = from; n <= last; n++) if (['image_only', 'extraction_gap', 'damaged'].includes(pages[n - 1]!.kind)) noText.push(n);
+  const notes: string[] = [];
+  if (noText.length) {
+    let list = ranges(noText);
+    if (list.length > 400) list = `${list.slice(0, list.lastIndexOf(',', 400))}, \u2026 (${noText.length} pages in all)`;
+    notes.push(`Pages without readable text: ${list}. Their content is not in this text; to see them, the student can download_file it and drag the file into the chat.`);
+  }
+  const content = `${blocks.join('\n\n')}\n\n${END_MARK}`;
+  const rest = [...notes, dataNote, '', content].join('\n');
+  const head = (chars: number) => `File "${name}" \u00b7 ${shown} of ${total} \u00b7 ${chars.toLocaleString('en')} chars \u00b7 ${nextText}`;
+  // The count in the header is the whole result, header included.
+  let chars = rest.length + 1 + head(0).length;
+  chars += head(chars).length - head(0).length;
+  return `${head(chars)}\n${rest}`;
+}
+
+/** Header, notes, data line and closing line; FRAME bounds them so the result stays within max_chars. */
+const FRAME = 1200;
+export const END_MARK = '--- end of file content ---';
+
+/** A line in the file that looks like one of our markers is altered, so a PDF cannot fake one. */
+function escapeMarkers(text: string): string {
+  return text.replace(/^---/gm, '- --');
+}

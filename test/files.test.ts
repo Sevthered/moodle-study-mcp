@@ -343,7 +343,7 @@ describe('download plumbing (unit)', () => {
     expect(sanitiseSegment('name. . ')).toBe('name');
     expect(sanitiseSegment('nul.tar.gz')).toBe('_nul.tar.gz');
     expect(sanitiseSegment('  ')).toBe('file');
-    expect(sanitiseSegment('Café.pdf')).toBe('Café.pdf');
+    expect(sanitiseSegment('Cafe\u0301.pdf')).toBe('Café.pdf');
     const long = sanitiseSegment(`${'é'.repeat(200)}.pdf`);
     expect(Buffer.byteLength(long)).toBeLessThanOrEqual(180);
     expect(long.endsWith('.pdf')).toBe(true);

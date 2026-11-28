@@ -81,7 +81,8 @@ v1.0 tools done; **v1.1 course files in progress** (`download_file` first). If `
 ## Commands
 
 - `npm run typecheck` · `npm test` (vitest; includes a headless-Chrome login against a fake Moodle +
-  CAS, skipped when Chrome is absent) · `npm run build`
+  CAS, skipped when Chrome is absent). Tests need Node ≥ 22.18: the PDF worker runs from its `.ts` source
+  under type stripping (the shipped bundle runs compiled JS) · `npm run build`
 - `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual|--paste]`, `status`, `logout`,
   `remove-site`, `smoke`). No arguments = MCP server on stdio.
 - `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged

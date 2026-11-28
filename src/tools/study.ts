@@ -28,7 +28,7 @@ const contentSection = z.object({ number: z.number(), name: z.string(), availabl
 
 const size = (n: number | null) => (n === null ? '' : n >= 1_048_576 ? ` ${(n / 1_048_576).toFixed(1)} MB` : ` ${Math.max(1, Math.round(n / 1024))} KB`);
 const fileLines = (files: FileInfo[], indent: string) => files.map((f) => `${indent}- file: ${f.name}${size(f.size)}`);
-const DOWNLOAD_HINT = 'To save one of these files to the student\'s computer: download_file with this cmid, the file name as listed and its area.';
+const DOWNLOAD_HINT = 'To read a PDF\'s text: read_file; to save a file to the student\'s computer: download_file — both with this cmid, the file name as listed and its area.';
 const when = (ts: number | null, now: number) => (ts ? `${isoLocal(ts)} (${relative(ts, now)})` : 'no date');
 
 function itemLine(i: ContentItem): string {

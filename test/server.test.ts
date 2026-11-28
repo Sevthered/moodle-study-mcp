@@ -78,6 +78,7 @@ describe('MCP server', () => {
       'list_sites',
       'login',
       'logout',
+      'read_file',
       'remove_site',
     ]);
     // Claude Desktop shows the manifest's list; it must match what the server registers.
@@ -86,7 +87,7 @@ describe('MCP server', () => {
     // Desktop skips a same-version reinstall silently, so every bundle change needs a bump in all three places.
     const pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
     expect([manifest.version, pkg.version]).toEqual([VERSION, VERSION]);
-    for (const name of ['list_courses', 'get_course_contents', 'get_course_item', 'get_grades', 'get_submission_status', 'get_upcoming_deadlines', 'list_assignments']) {
+    for (const name of ['read_file', 'list_courses', 'get_course_contents', 'get_course_item', 'get_grades', 'get_submission_status', 'get_upcoming_deadlines', 'list_assignments']) {
       expect(byName[name]!.annotations, name).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     }
     expect(byName.logout!.annotations?.destructiveHint).toBe(true);
@@ -173,6 +174,9 @@ describe('MCP server', () => {
       await run('download_file', { cmid: 502, file: 'syllabus.pdf' }); // already there
       await run('download_file', { cmid: 507, file: 'elsewhere.pdf' }); // refused
       await run('download_file', { cmid: 507, file: 'gone.pdf' }); // 404
+      await run('read_file', { cmid: 509, file: 'notes.pdf' });
+      await run('read_file', { cmid: 509, file: 'locked.pdf' }); // refused
+      await run('read_file', { cmid: 507, file: 'gone.pdf' }); // 404
       moodle.setFileMode('accessexception');
       await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
       moodle.setFileMode('ok');
@@ -195,6 +199,8 @@ describe('MCP server', () => {
     expect(log).toMatch(/tool get_grades: ok in \d+ ms/);
     expect(log).toMatch(/tool download_file: ok in \d+ ms/);
     expect(log).toMatch(/download: 204800 bytes in \d+ ms/);
+    expect(log).toMatch(/read: 6 pages, \d+ chars in \d+ ms/);
+    expect(log).not.toContain('notes.pdf');
     expect(log).not.toContain('syllabus');
     expect(log).toMatch(/tool get_course_item: error in \d+ ms/);
     expect(log).toMatch(/tool add_site: refused \(secret-shaped argument\)/);
