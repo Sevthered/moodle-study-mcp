@@ -41,3 +41,21 @@ export class NotSignedInError extends Error {
     this.name = 'NotSignedInError';
   }
 }
+
+/** The listing named a file Moodle no longer serves (HTTP 404). */
+export class FileGoneError extends Error {
+  constructor() {
+    super('The file is no longer available on Moodle. List the item again (refresh: true) to see its current files.');
+    this.name = 'FileGoneError';
+  }
+}
+
+export class FileTooLargeError extends Error {
+  constructor(
+    readonly bytes: number,
+    readonly maxBytes: number,
+  ) {
+    super(`The file is larger than the ${Math.round(maxBytes / 1_048_576)} MB limit; nothing was saved.`);
+    this.name = 'FileTooLargeError';
+  }
+}

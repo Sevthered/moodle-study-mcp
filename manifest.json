@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "moodle-study-mcp",
   "display_name": "Moodle Study (read-only)",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Read-only access to your courses on the Moodle™ LMS.",
   "long_description": "A local, read-only MCP server for students using the Moodle™ LMS. Sign in through your institution's normal login in a browser window; the token is stored in your OS keychain and never shown to the model. Not affiliated with Moodle Pty Ltd or any university. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.",
   "author": { "name": "Sevthered" },
@@ -14,7 +14,10 @@
     "mcp_config": {
       "command": "node",
       "args": ["${__dirname}/dist/index.js"],
-      "env": {}
+      "env": {
+        "MOODLE_DOWNLOAD_DIR": "${user_config.download_dir}",
+        "MOODLE_MAX_DOWNLOAD_MB": "${user_config.max_download_mb}"
+      }
     }
   },
   "tools": [
@@ -26,14 +29,31 @@
     { "name": "list_assignments", "description": "Assignments with their due dates." },
     { "name": "get_submission_status", "description": "Your submission, grade and feedback for one assignment." },
     { "name": "get_grades", "description": "Your grades: course totals, or every item of one course." },
+    { "name": "download_file", "description": "Save one course file to your computer." },
     { "name": "add_site", "description": "Add a Moodle site by URL or preset." },
     { "name": "remove_site", "description": "Remove a site and its stored token." },
     { "name": "login", "description": "Sign in through a browser window." },
     { "name": "auth_status", "description": "Check the stored sign-in." },
     { "name": "logout", "description": "Delete the stored token from this computer." }
   ],
+  "user_config": {
+    "download_dir": {
+      "type": "directory",
+      "title": "Download folder",
+      "description": "Where download_file saves course files, one subfolder per course. Leave empty to use Downloads/Moodle Study.",
+      "required": false
+    },
+    "max_download_mb": {
+      "type": "number",
+      "title": "Largest file to download (MB)",
+      "description": "download_file refuses larger files. Leave empty for 100 MB.",
+      "required": false,
+      "min": 1,
+      "max": 500
+    }
+  },
   "compatibility": {
     "platforms": ["darwin", "win32"],
-    "runtimes": { "node": ">=20.0.0" }
+    "runtimes": { "node": ">=22.13.0" }
   }
 }

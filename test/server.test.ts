@@ -67,6 +67,7 @@ describe('MCP server', () => {
     expect(Object.keys(byName).sort()).toEqual([
       'add_site',
       'auth_status',
+      'download_file',
       'get_course_contents',
       'get_course_item',
       'get_grades',
@@ -89,6 +90,8 @@ describe('MCP server', () => {
       expect(byName[name]!.annotations, name).toMatchObject({ readOnlyHint: true, idempotentHint: true });
     }
     expect(byName.logout!.annotations?.destructiveHint).toBe(true);
+    // Writes to the student's disk, never to Moodle; never overwrites.
+    expect(byName.download_file!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
   });
 
   it('add_site → login → list_courses, with Moodle text framed as data', async () => {
@@ -162,7 +165,23 @@ describe('MCP server', () => {
     await run('get_submission_status', { assignment_id: 9001 });
     await run('get_grades');
     await run('get_grades', { course_id: 101 });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-leak-'));
+    const before = process.env.MOODLE_DOWNLOAD_DIR;
+    process.env.MOODLE_DOWNLOAD_DIR = dir;
+    try {
+      await run('download_file', { cmid: 502, file: 'syllabus.pdf' });
+      await run('download_file', { cmid: 502, file: 'syllabus.pdf' }); // already there
+      await run('download_file', { cmid: 507, file: 'elsewhere.pdf' }); // refused
+      await run('download_file', { cmid: 507, file: 'gone.pdf' }); // 404
+      moodle.setFileMode('accessexception');
+      await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+      moodle.setFileMode('ok');
+    } finally {
+      if (before === undefined) delete process.env.MOODLE_DOWNLOAD_DIR;
+      else process.env.MOODLE_DOWNLOAD_DIR = before;
+    }
     moodle.revokeToken();
+    await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
     await run('list_courses', { refresh: true });
     await run('auth_status');
     await run('logout');
@@ -174,11 +193,15 @@ describe('MCP server', () => {
     // One line per tool call: name, outcome, duration — no arguments.
     const log = stderr.join('');
     expect(log).toMatch(/tool get_grades: ok in \d+ ms/);
+    expect(log).toMatch(/tool download_file: ok in \d+ ms/);
+    expect(log).toMatch(/download: 204800 bytes in \d+ ms/);
+    expect(log).not.toContain('syllabus');
     expect(log).toMatch(/tool get_course_item: error in \d+ ms/);
     expect(log).toMatch(/tool add_site: refused \(secret-shaped argument\)/);
     expect(log).not.toMatch(/tool [a-z_]+:.*course_id|cmid=/);
     const all = outputs.join('\n') + '\n' + stderr.join('');
     for (const secret of [FAKE_TOKEN, FAKE_PRIVATE, 'fedcba9876543210fedcba9876543210']) expect(all).not.toContain(secret);
+    expect(all).not.toContain('webservice/pluginfile');
     expect(all).not.toMatch(/\b[a-f0-9]{32}\b/);
     expect(all).not.toMatch(/token=[A-Za-z0-9+/]{20}/);
   });

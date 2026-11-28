@@ -30,6 +30,8 @@ export interface FakeMoodleOptions {
   oldTimeline?: boolean;
   /** Model a site policy page that require_login shows after the first login. */
   policyPage?: boolean;
+  /** Model a site that disables file downloads in the app (site info downloadfiles = 0). */
+  noDownloads?: boolean;
 }
 
 export interface FakeMoodle {
@@ -39,8 +41,36 @@ export interface FakeMoodle {
   failNext(status: number, count: number, retryAfter?: string): void;
   revokeToken(): void;
   setTypeoflogin(value: number): void;
+  /** How webservice/pluginfile.php answers: normally, or with a redirect, a 404, or a JSON access error. */
+  setFileMode(mode: FileMode): void;
+  /** Next N pluginfile requests answer with this HTTP status (then normal). */
+  failNextFile(status: number, count: number): void;
   close(): Promise<void>;
 }
+
+export type FileMode = 'ok' | 'redirect' | 'gone' | 'accessexception' | 'slow';
+
+/** Deterministic bytes for a served file, so tests can compare what was saved. */
+export function fileBytes(path: string, size: number): Buffer {
+  const seed = Buffer.from(path);
+  const out = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) out[i] = seed[i % seed.length]! ^ (i & 0xff);
+  return out;
+}
+
+const T = 1788220800;
+const pf = (wwwroot: string, rest: string) => `${wwwroot}/webservice/pluginfile.php/${rest}`;
+/** Files the fake serves, by path after pluginfile.php: size and mimetype. */
+const SERVED: Record<string, { size: number; mimetype: string }> = {
+  '7/mod_resource/content/0/syllabus.pdf': { size: 204800, mimetype: 'application/pdf' },
+  '7/mod_resource/intro/notes.pdf': { size: 1200, mimetype: 'application/pdf' },
+  '8/mod_folder/content/0/week1/lab.pdf': { size: 5000, mimetype: 'application/pdf' },
+  '8/mod_folder/content/0/CON.txt': { size: 10, mimetype: 'text/plain' },
+  '8/mod_folder/content/0/gone.pdf': { size: 100, mimetype: 'application/pdf' },
+  '10/mod_assign/introattachment/0/sheet1.pdf': { size: 1000, mimetype: 'application/pdf' },
+  '10/assignsubmission_file/submission_files/1/answers.pdf': { size: 3000, mimetype: 'application/pdf' },
+  '10/assignfeedback_file/feedback_files/3/marked.pdf': { size: 2500, mimetype: 'application/pdf' },
+};
 
 const COURSES = [
   { id: 101, shortname: 'ALG-1', fullname: 'Linear Algebra', coursecategory: 'Mathematics', startdate: 1788220800, enddate: 1800316800, progress: 42.4, hasprogress: true },
@@ -86,7 +116,33 @@ function contents(wwwroot: string) {
           dates: [{ label: 'Opened:', timestamp: DUE - 600000, dataid: 'allowsubmissionsfromdate' }, { label: 'Due:', timestamp: DUE, dataid: 'duedate' }],
         },
         { id: 504, name: 'Quiz 1', modname: 'quiz', uservisible: false, dates: [] },
-        { id: 505, name: 'Reading', modname: 'page', uservisible: true, dates: [] },
+        {
+          id: 505, name: 'Reading', modname: 'page', uservisible: true, dates: [],
+          contents: [
+            { type: 'file', filename: 'index.html', filepath: '/', filesize: 0, timemodified: T, fileurl: pf(wwwroot, '9/mod_page/content/index.html') },
+            { type: 'file', filename: 'figure.png', filepath: '/', filesize: 2000, mimetype: 'image/png', timemodified: T, fileurl: pf(wwwroot, '9/mod_page/content/3/figure.png') },
+          ],
+        },
+        {
+          id: 507, name: 'Lab material', modname: 'folder', uservisible: true, dates: [],
+          contents: [
+            { type: 'file', filename: 'lab.pdf', filepath: '/week1/', filesize: 5000, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/week1/lab.pdf?forcedownload=1'), isexternalfile: false },
+            { type: 'file', filename: 'CON.txt', filepath: '/', filesize: 10, mimetype: 'text/plain', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/CON.txt?forcedownload=1') },
+            { type: 'file', filename: 'gone.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/gone.pdf') },
+            { type: 'file', filename: 'cloud.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/cloud.pdf'), isexternalfile: true },
+            { type: 'file', filename: 'huge.zip', filepath: '/', filesize: 600 * 1_048_576, mimetype: 'application/zip', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/huge.zip') },
+            { type: 'file', filename: 'elsewhere.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: 'https://cdn.invalid/webservice/pluginfile.php/8/x.pdf' },
+            { type: 'file', filename: 'notws.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: `${wwwroot}/pluginfile.php/8/mod_folder/content/0/notws.pdf` },
+          ],
+        },
+        {
+          id: 508, name: 'Handbook', modname: 'book', uservisible: true, dates: [],
+          contents: [
+            { type: 'content', filename: 'structure', filepath: '/', filesize: 0, content: '[{"title":"Chapter 1","href":"11/index.html"}]' },
+            { type: 'file', filename: 'index.html', filepath: '/11/', filesize: 0, timemodified: T, fileurl: pf(wwwroot, '12/mod_book/chapter/11/index.html'), content: 'Chapter 1' },
+            { type: 'file', filename: 'diagram.png', filepath: '/11/', filesize: 1500, mimetype: 'image/png', timemodified: T, fileurl: pf(wwwroot, '12/mod_book/chapter/11/diagram.png') },
+          ],
+        },
         { id: 506, name: 'Course site', modname: 'url', uservisible: true, dates: [], contents: [{ type: 'url', filename: 'Course site', fileurl: `https://example.edu/course?uid=${OWN_USER_ID}&mail=${STUDENT_EMAIL}` }] },
       ],
     },
@@ -99,6 +155,8 @@ const CM: Record<number, { course: number; modname: string; instance: number; na
   503: { course: 101, modname: 'assign', instance: 9001, name: 'Exercise sheet 1' },
   505: { course: 101, modname: 'page', instance: 73, name: 'Reading' },
   506: { course: 101, modname: 'url', instance: 74, name: 'Course site' },
+  507: { course: 101, modname: 'folder', instance: 75, name: 'Lab material' },
+  508: { course: 101, modname: 'book', instance: 76, name: 'Handbook' },
   601: { course: 102, modname: 'assign', instance: 9002, name: 'Group project' },
 };
 
@@ -112,14 +170,14 @@ function event(wwwroot: string, o: { id: number; cmid: number; course: (typeof C
   };
 }
 
-const ASSIGNMENTS = [
+const assignments = (wwwroot: string) => [
   {
     id: 101, fullname: 'Linear Algebra', shortname: 'ALG-1',
     assignments: [
       {
         id: 9001, cmid: 503, course: 101, name: 'Exercise sheet 1', duedate: DUE, allowsubmissionsfromdate: DUE - 600000, cutoffdate: 0, grade: 10, teamsubmission: 0,
         intro: '<p>Solve &lt;all&gt; exercises.</p><p>Show your work.</p>',
-        introattachments: [{ filename: 'sheet1.pdf', fileurl: 'https://x.invalid/webservice/pluginfile.php/1/a.pdf', filesize: 1000 }],
+        introattachments: [{ filename: 'sheet1.pdf', filepath: '/', fileurl: pf(wwwroot, '10/mod_assign/introattachment/0/sheet1.pdf'), filesize: 1000, mimetype: 'application/pdf', timemodified: T }],
       },
     ],
   },
@@ -129,8 +187,8 @@ const ASSIGNMENTS = [
   },
 ];
 
-function submissionStatus(assignid: number) {
-  const files = (name: string) => [{ area: 'submission_files', files: [{ filename: name, filepath: '/', filesize: 3000, mimetype: 'application/pdf', timemodified: DUE - 3600, fileurl: 'https://x.invalid/webservice/pluginfile.php/9/s.pdf', author: FILE_AUTHOR }] }];
+function submissionStatus(wwwroot: string, assignid: number) {
+  const files = (name: string) => [{ area: 'submission_files', files: [{ filename: name, filepath: '/', filesize: 3000, mimetype: 'application/pdf', timemodified: DUE - 3600, fileurl: pf(wwwroot, `10/assignsubmission_file/submission_files/1/${name}`), author: FILE_AUTHOR }] }];
   if (assignid === 9001) {
     return {
       lastattempt: {
@@ -144,7 +202,10 @@ function submissionStatus(assignid: number) {
       feedback: {
         grade: { id: 3, assignment: 9001, userid: OWN_USER_ID, grader: GRADER_ID, grade: '8.50000' },
         gradefordisplay: '8,50&nbsp;/&nbsp;10,00', gradeddate: DUE + 86400,
-        plugins: [{ type: 'comments', name: 'Feedback comments', editorfields: [{ name: 'comments', text: '<p>Good work.</p>', format: 1 }] }],
+        plugins: [
+          { type: 'comments', name: 'Feedback comments', editorfields: [{ name: 'comments', text: '<p>Good work.</p>', format: 1 }] },
+          { type: 'file', name: 'File feedback', fileareas: [{ area: 'feedback_files', files: [{ filename: 'marked.pdf', filepath: '/', filesize: 2500, mimetype: 'application/pdf', timemodified: DUE + 86400, fileurl: pf(wwwroot, '10/assignfeedback_file/feedback_files/3/marked.pdf'), author: FILE_AUTHOR }] }] },
+        ],
       },
       warnings: [],
     };
@@ -193,6 +254,8 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
   const calls: FakeMoodle['calls'] = [];
   let fail: { status: number; count: number; retryAfter?: string } | null = null;
   let tokenValid = true;
+  let fileMode: FileMode = 'ok';
+  let fileFail: { status: number; count: number } | null = null;
   let wwwroot = '';
 
   const server = http.createServer(async (req, res) => {
@@ -297,6 +360,43 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
       return res.end(`<p>Fake CAS</p><script>setTimeout(()=>location.href='${wwwroot}/login/index.php?ticket=ST-FAKE-1',200)</script>`);
     }
 
+    if (p.startsWith('/webservice/pluginfile.php/')) {
+      const params = new URLSearchParams(body);
+      calls.push({ fn: 'pluginfile', params, url: req.url ?? '' });
+      if (fileFail && fileFail.count > 0) {
+        fileFail.count--;
+        res.writeHead(fileFail.status);
+        return res.end();
+      }
+      // Moodle answers errors as 200 + JSON, without Content-Disposition.
+      const wsError = (errorcode: string) => json(200, { error: 'error', errorcode, stacktrace: null, debuginfo: null, reproductionlink: null });
+      if (req.method !== 'POST') return wsError('missingparam');
+      if (!params.get('token')) return wsError('missingparam');
+      if (params.get('token') !== FAKE_TOKEN || !tokenValid) return wsError('invalidtoken');
+      if (fileMode === 'accessexception') return wsError('accessexception');
+      if (fileMode === 'redirect') {
+        res.writeHead(303, { Location: 'https://cdn.invalid/somewhere' });
+        return res.end();
+      }
+      const key = p.slice('/webservice/pluginfile.php/'.length);
+      const file = SERVED[key];
+      if (!file || fileMode === 'gone' || key.endsWith('gone.pdf')) {
+        res.writeHead(404, { 'content-type': 'text/html' });
+        return res.end('<p>Not found</p>');
+      }
+      const bytes = fileBytes(key, file.size);
+      res.writeHead(200, {
+        'content-type': file.mimetype,
+        'content-length': String(bytes.length),
+        'content-disposition': `attachment; filename="${key.split('/').pop()}"`,
+      });
+      if (fileMode === 'slow') {
+        res.write(bytes.subarray(0, 1));
+        return; // never finishes: the client's idle timeout must fire
+      }
+      return res.end(bytes);
+    }
+
     if (p === '/webservice/rest/server.php') {
       const params = new URLSearchParams(body);
       const fn = params.get('wsfunction') ?? '';
@@ -317,7 +417,7 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
           username: 'student1',
           userid: OWN_USER_ID,
           userprivateaccesskey: 'fedcba9876543210fedcba9876543210',
-          downloadfiles: 1,
+          downloadfiles: opts.noDownloads ? 0 : 1,
           functions: [],
         });
       }
@@ -362,11 +462,11 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
       }
       if (fn === 'mod_assign_get_assignments') {
         const ids = listParam(params, 'courseids').map(Number);
-        return json(200, { courses: ASSIGNMENTS.filter((c) => ids.includes(c.id)), warnings: [] });
+        return json(200, { courses: assignments(wwwroot).filter((c) => ids.includes(c.id)), warnings: [] });
       }
       if (fn === 'mod_assign_get_submission_status') {
         if (params.has('userid') && params.get('userid') !== String(OWN_USER_ID)) return exception('nopermissions', 'Sorry, but you do not currently have permissions to do that.');
-        return json(200, submissionStatus(Number(params.get('assignid'))));
+        return json(200, submissionStatus(wwwroot, Number(params.get('assignid'))));
       }
       if (fn === 'gradereport_overview_get_course_grades') {
         return json(200, { grades: [{ courseid: 101, grade: '4,25', rawgrade: '4.25' }, { courseid: 102, grade: '-', rawgrade: null }, { courseid: 103, grade: '6,00', rawgrade: '6' }, { courseid: 999, grade: '9,00', rawgrade: '9' }], warnings: [] });
@@ -378,7 +478,16 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
       }
       const byCourses: Record<string, unknown> = {
         mod_page_get_pages_by_courses: { pages: [{ coursemodule: 505, course: 101, name: 'Reading', intro: '<p>Read this.</p>', content: '<h2>Chapter</h2><p>Body &amp; more</p>' }] },
-        mod_resource_get_resources_by_courses: { resources: [{ coursemodule: 502, course: 101, name: 'Syllabus', intro: '<p>The syllabus.</p>' }] },
+        mod_resource_get_resources_by_courses: {
+          resources: [
+            {
+              coursemodule: 502, course: 101, name: 'Syllabus', intro: '<p>The syllabus.</p>',
+              introfiles: [{ filename: 'notes.pdf', filepath: '/', filesize: 1200, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '7/mod_resource/intro/notes.pdf'), isexternalfile: false }],
+            },
+          ],
+        },
+        mod_folder_get_folders_by_courses: { folders: [{ coursemodule: 507, course: 101, name: 'Lab material', intro: '', introfiles: [] }] },
+        mod_book_get_books_by_courses: { books: [{ coursemodule: 508, course: 101, name: 'Handbook', intro: '', introfiles: [] }] },
         mod_url_get_urls_by_courses: { urls: [{ coursemodule: 506, course: 101, name: 'Course site', intro: '', externalurl: 'https://example.edu/course', parameters: 'a:2:{s:3:"uid";s:6:"userid";s:4:"mail";s:9:"useremail";}' }] },
         mod_forum_get_forums_by_courses: [{ cmid: 501, course: 101, name: 'Announcements', intro: '<p>News from teachers.</p>' }],
         mod_quiz_get_quizzes_by_courses: { quizzes: [] },
@@ -401,6 +510,12 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
     failNext: (status, count, retryAfter) => (fail = { status, count, retryAfter }),
     revokeToken: () => (tokenValid = false),
     setTypeoflogin: (value) => (typeoflogin = value),
-    close: () => new Promise((r) => server.close(() => r())),
+    setFileMode: (mode) => (fileMode = mode),
+    failNextFile: (status, count) => (fileFail = { status, count }),
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
   };
 }

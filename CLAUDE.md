@@ -7,12 +7,12 @@ preset.
 
 ## Status
 
-**Walking skeleton in progress** (branch `walking-skeleton`). If `wiki/` exists
+v1.0 tools done; **v1.1 course files in progress** (`download_file` first). If `wiki/` exists
 (maintainer's private notes, not in git), start at `wiki/hot.md`.
 
 ## Stack
 
-- TypeScript, Node ≥ 20 (Claude Desktop's built-in Node is 24). MCP SDK **v2**
+- TypeScript, Node ≥ 22.13 (Claude Desktop's built-in Node is 24). MCP SDK **v2**
   (`@modelcontextprotocol/server`) — read https://ts.sdk.modelcontextprotocol.io/v2/ before writing
   server code; do not use v1 (`@modelcontextprotocol/sdk`) examples.
 - `playwright-core` driving the user's installed Chrome/Edge with a temporary profile; token capture
@@ -66,7 +66,9 @@ preset.
   `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, `get_grades`, plus `login`,
   `auth_status`, `logout`, `add_site`, `remove_site`.
 - **v1.1 — files:** `read_file` (paged extracted text, size cap), `download_file` (one file to a
-  configured folder, size cap, no bulk mode). Forums and quizzes later.
+  configured folder, size cap, no bulk mode). Files are resolved only from Moodle's own listings and
+  fetched by POST from `webservice/pluginfile.php` on the site origin (`src/files/`,
+  `MoodleClient.download`). Forums and quizzes later.
 - **First milestone — walking skeleton:** HTTP client (allow-list, redaction, backoff), site config
   + keychain, `login` tool + CLI, `list_sites`, `list_courses`, packaged as `.mcpb` and installed in
   Claude Desktop on macOS, Windows build in CI.

@@ -1,12 +1,12 @@
 {
   "name": "moodle-study-mcp",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Local, read-only MCP server for the Moodle™ LMS — courses, deadlines, assignments and grades for students.",
   "type": "module",
   "license": "MIT",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "bin": {
     "moodle-study-mcp": "dist/index.js"

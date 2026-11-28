@@ -28,6 +28,7 @@ const contentSection = z.object({ number: z.number(), name: z.string(), availabl
 
 const size = (n: number | null) => (n === null ? '' : n >= 1_048_576 ? ` ${(n / 1_048_576).toFixed(1)} MB` : ` ${Math.max(1, Math.round(n / 1024))} KB`);
 const fileLines = (files: FileInfo[], indent: string) => files.map((f) => `${indent}- file: ${f.name}${size(f.size)}`);
+const DOWNLOAD_HINT = 'To save one of these files to the student\'s computer: download_file with this cmid, the file name as listed and its area.';
 const when = (ts: number | null, now: number) => (ts ? `${isoLocal(ts)} (${relative(ts, now)})` : 'no date');
 
 function itemLine(i: ContentItem): string {
@@ -111,6 +112,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
           description: z.string().nullable(),
           url: z.string().nullable(),
           content: z.string().nullable(),
+          intro_files: z.array(fileInfo),
           quiz: z
             .object({
               opens: z.string().nullable(),
@@ -149,7 +151,9 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         if (item.url) lines.push(`- Link: ${item.url}`);
         if (item.description) lines.push('', '## Description', item.description);
         if (item.content) lines.push('', '## Page content', item.content);
-        if (item.files?.length) lines.push('', '## Files', ...fileLines(item.files, ''));
+        if (item.files?.length) lines.push('', '## Files (area "content")', ...fileLines(item.files, ''));
+        if (item.intro_files.length) lines.push('', '## Files attached to the description (area "intro")', ...fileLines(item.intro_files, ''));
+        if (item.files?.length || item.intro_files.length) lines.push('', DOWNLOAD_HINT);
         return result(lines.join('\n'), { site: site.alias, item }, 'The page text was cut; the rest is in Moodle.');
       }),
   );
@@ -266,6 +270,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       outputSchema: z.object({
         site: z.string(),
         assignment_id: z.number(),
+        cmid: z.number().nullable(),
         status: z.string(),
         team: z.boolean(),
         own_status: z.string().nullable(),
@@ -288,19 +293,22 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const r = await service.submissionStatus(args.site, { assignmentId: args.assignment_id, cmid: args.cmid }, args.refresh);
         const s = r.status;
         const lines = [
-          `Assignment ${r.assignmentId}: ${s.team ? 'group ' : ''}submission ${s.status}${s.own_status ? ` (the student's own: ${s.own_status})` : ''}${s.last_modified ? `, last changed ${s.last_modified}` : ''}${s.attempt && s.attempt > 1 ? `, attempt ${s.attempt}` : ''}.`,
+          `Assignment ${r.assignmentId}${r.cmid ? ` [cmid ${r.cmid}]` : ''}: ${s.team ? 'group ' : ''}submission ${s.status}${s.own_status ? ` (the student's own: ${s.own_status})` : ''}${s.last_modified ? `, last changed ${s.last_modified}` : ''}${s.attempt && s.attempt > 1 ? `, attempt ${s.attempt}` : ''}.`,
           `Grading: ${s.graded ? 'graded' : 'not graded'}${s.grading_status ? ` (${s.grading_status})` : ''}${s.locked ? '; submissions locked' : ''}${s.extension_due ? `; extension until ${s.extension_due}` : ''}.`,
           DATA_NOTE,
         ];
-        if (s.files.length) lines.push('## Files handed in', ...fileLines(s.files, ''));
+        if (s.files.length) lines.push('## Files handed in (area "submission")', ...fileLines(s.files, ''));
         if (s.online_text) lines.push('## Online text', s.online_text);
         if (s.feedback) {
           lines.push('## Feedback');
           if (s.feedback.grade) lines.push(`Grade: ${s.feedback.grade}${s.feedback.graded_at ? ` (graded ${s.feedback.graded_at})` : ''}`);
           if (s.feedback.comments) lines.push(s.feedback.comments);
-          if (s.feedback.files.length) lines.push(...fileLines(s.feedback.files, ''));
+          if (s.feedback.files.length) lines.push('### Feedback files (area "feedback")', ...fileLines(s.feedback.files, ''));
         }
-        return result(lines.join('\n'), { site: r.site.alias, assignment_id: r.assignmentId, ...s }, 'The online text or feedback was cut; the rest is in Moodle.');
+        if (s.files.length || s.feedback?.files.length) {
+          lines.push('', r.cmid ? DOWNLOAD_HINT : 'To save one of these files, download_file needs the assignment\'s cmid: find it with list_assignments (course_id of its course).');
+        }
+        return result(lines.join('\n'), { site: r.site.alias, assignment_id: r.assignmentId, cmid: r.cmid, ...s }, 'The online text or feedback was cut; the rest is in Moodle.');
       }),
   );
 

@@ -4,13 +4,24 @@ import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSour
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
-import { MoodleError, NotSignedInError } from './moodle/errors.js';
+import { FileGoneError, MoodleError, NotSignedInError } from './moodle/errors.js';
+import { downloadSettings } from './files/settings.js';
+import { saveDownload } from './files/save.js';
+import { log } from './log.js';
 import { PRESETS, currentAcademicYear, isAcademicYear, type LoginMethod } from './presets.js';
 import { Limiter } from './moodle/limiter.js';
 import {
   CAP,
   MODULE_DETAIL,
+  feedbackFileEntries,
+  fileName,
+  findAssignmentRecord,
   findModuleRecord,
+  introFileEntries,
+  isListedFile,
+  projectFiles,
+  submissionFileEntries,
+  type FileArea,
   projectAssignments,
   projectEvent,
   projectGradeItems,
@@ -333,13 +344,16 @@ export class Service {
     let url: string | null = null;
     let quiz: ReturnType<typeof projectQuiz> | null = null;
     let assignment: ReturnType<typeof projectAssignments>[number] | null = null;
+    let introFiles: ReturnType<typeof projectFiles> = [];
     if (modname === 'assign') {
       const a = await this.read<unknown>(site, TTL.assignments, 'mod_assign_get_assignments', { courseids: [courseId] }, refresh);
       assignment = projectAssignments(a, CAP.intro).find((x) => x.cmid === cmid) ?? null;
       intro = assignment?.intro || null;
+      introFiles = projectFiles(introFileEntries(findAssignmentRecord(a, cmid)));
     } else if (MODULE_DETAIL[modname]) {
       const detail = await this.read<unknown>(site, TTL.contents, MODULE_DETAIL[modname].fn, { courseids: [courseId] }, refresh);
       const rec = findModuleRecord(detail, modname, cmid);
+      introFiles = projectFiles(introFileEntries(rec));
       if (rec) {
         intro = clip(htmlToText(rec.intro), CAP.intro) || null;
         if (modname === 'page') content = clip(htmlToText(rec.content), CAP.page) || null;
@@ -361,6 +375,7 @@ export class Service {
         description: intro ?? description ?? null,
         url,
         content,
+        intro_files: introFiles,
         quiz,
         assignment: assignment && { id: assignment.id, opens: assignment.opens, due: assignment.due, cutoff: assignment.cutoff, max_grade: assignment.max_grade, team: assignment.team },
       },
@@ -416,7 +431,13 @@ export class Service {
     }
     // No userid: Moodle then answers for the signed-in student only.
     const raw = await this.read<unknown>(site, TTL.grades, 'mod_assign_get_submission_status', { assignid: assignId }, refresh);
-    return { site, assignmentId: assignId, status: projectSubmissionStatus(raw) };
+    const status = projectSubmissionStatus(raw);
+    // download_file needs the cmid; look it up (cached list) only when there is a file to fetch.
+    let cmid = ref.cmid ?? null;
+    if (cmid === null && (status.files.length || status.feedback?.files.length)) {
+      cmid = (await this.assignments(site.alias)).assignments.find((a) => a.id === assignId)?.cmid ?? null;
+    }
+    return { site, assignmentId: assignId, cmid, status };
   }
 
   async grades(alias: string | undefined, courseId?: number, refresh = false) {
@@ -431,6 +452,103 @@ export class Service {
     const userid = await this.ownUserId(site);
     const raw = await this.read<unknown>(site, TTL.grades, 'gradereport_user_get_grade_items', { courseid: courseId, userid }, refresh);
     return { site, courseId, course: names.get(courseId) ?? null, courses: null, items: projectGradeItems(raw) };
+  }
+
+  // ---- files ---------------------------------------------------------------------------------
+
+  /**
+   * Finds one file by the name a listing tool printed, in one area of one activity. The download
+   * URL comes only from Moodle's own listing (cached or fresh), never from tool input.
+   */
+  async fileRef(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, refresh = false) {
+    const site = await this.sites.resolve(alias);
+    const cm = await this.courseModule(site, ref.cmid, refresh);
+    const courseId = Number(cm.course);
+    const modname = String(cm.modname ?? '');
+    let entries: Array<Record<string, unknown>> = [];
+    if (ref.area === 'content') {
+      const raw = await this.read<Array<Record<string, unknown>>>(
+        site,
+        TTL.contents,
+        'core_course_get_contents',
+        { courseid: courseId, options: [{ name: 'cmid', value: ref.cmid }] },
+        refresh,
+      );
+      const mod = raw.flatMap((s) => (Array.isArray(s.modules) ? (s.modules as Array<Record<string, unknown>>) : [])).find((m) => Number(m.id) === ref.cmid);
+      entries = Array.isArray(mod?.contents) ? (mod.contents as Array<Record<string, unknown>>) : [];
+    } else if (ref.area === 'intro') {
+      if (modname === 'assign') {
+        const a = await this.read<unknown>(site, TTL.assignments, 'mod_assign_get_assignments', { courseids: [courseId] }, refresh);
+        entries = introFileEntries(findAssignmentRecord(a, ref.cmid));
+      } else if (MODULE_DETAIL[modname]) {
+        const detail = await this.read<unknown>(site, TTL.contents, MODULE_DETAIL[modname].fn, { courseids: [courseId] }, refresh);
+        entries = introFileEntries(findModuleRecord(detail, modname, ref.cmid));
+      }
+    } else {
+      if (modname !== 'assign') throw new Error(`Item ${ref.cmid} is a ${modname}, not an assignment: it has no ${ref.area} files. Use area "content" or "intro".`);
+      const raw = await this.read<unknown>(site, TTL.grades, 'mod_assign_get_submission_status', { assignid: Number(cm.instance) }, refresh);
+      entries = ref.area === 'submission' ? submissionFileEntries(raw) : feedbackFileEntries(raw);
+    }
+    const listed = entries.filter(isListedFile);
+    const matches = listed.filter((f) => fileName(f) === ref.file);
+    if (new Set(matches.map((f) => String(f.fileurl))).size > 1) {
+      throw new Error(`Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so download_file cannot tell them apart. Open them in Moodle instead.`);
+    }
+    const entry = matches[0];
+    if (!entry) {
+      const names = listed.map(fileName);
+      const where = `item ${ref.cmid} (area "${ref.area}")`;
+      throw new Error(
+        names.length
+          ? `No file named "${ref.file}" in ${where}. Files there: ${names.slice(0, 20).map((n) => `"${n}"`).join(', ')}${names.length > 20 ? ', …' : ''}.`
+          : `There are no files in ${where}. The listing tools (get_course_item, get_submission_status) show each file with its area.`,
+      );
+    }
+    return { site, courseId, entry };
+  }
+
+  /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
+  async downloadFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, signal?: AbortSignal) {
+    const settings = downloadSettings();
+    const { site, courseId, entry } = await this.fileRef(alias, ref);
+    if (!(await this.siteInfo(site)).downloadfiles) {
+      throw new Error(`${site.alias} does not allow downloading files through the Moodle app, so this tool cannot fetch them. Open the file in Moodle instead.`);
+    }
+    if (entry.isexternalfile === true || entry.isexternalfile === 1) {
+      throw new Error('That file is stored in an external repository, not in Moodle; open it in Moodle instead.');
+    }
+    if (typeof entry.fileurl !== 'string' || !entry.fileurl) throw new Error('Moodle listed that file without a download address.');
+    const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
+    const limitMb = Math.round(settings.maxBytes / 1_048_576);
+    if (size !== null && size > settings.maxBytes) {
+      throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB, over the ${limitMb} MB limit (change it in the extension settings). Nothing was saved.`);
+    }
+    const modified = typeof entry.timemodified === 'number' && entry.timemodified > 0 ? entry.timemodified : null;
+    const course = (await this.courseIndex(site)).get(courseId)?.shortname || `course-${courseId}`;
+    const name = fileName(entry);
+    const client = await this.client(site);
+    const started = Date.now();
+    try {
+      const saved = await saveDownload({
+        root: settings.dir,
+        createRoot: settings.isDefault,
+        segments: { course, file: name, mimetype: typeof entry.mimetype === 'string' ? entry.mimetype : null },
+        size,
+        modified,
+        origin: new URL(site.wwwroot).origin,
+        fetch: (write) => client.download(String(entry.fileurl), { maxBytes: settings.maxBytes, write, signal }),
+      });
+      // Sizes and timings only: never the path, the URL or the token.
+      log('info', `download: ${saved.already ? 'already present' : `${saved.bytes} bytes in ${Date.now() - started} ms`}`);
+      return { site, name, ...saved };
+    } catch (err) {
+      // The listing is stale: forget it so the next listing call asks Moodle again.
+      if (err instanceof FileGoneError) {
+        this.cache.clearPrefix(`${site.wwwroot}|core_course_get_contents|`);
+        this.cache.clearPrefix(`${site.wwwroot}|mod_`);
+      }
+      throw err;
+    }
   }
 
   // ---- internals -----------------------------------------------------------------------------
@@ -476,8 +594,12 @@ export class Service {
 
   /** course id → full name, over every enrolment (past ones too: grades outlive the course). */
   private async courseNames(site: Site): Promise<Map<number, string>> {
+    return new Map([...(await this.courseIndex(site))].map(([id, c]) => [id, c.fullname]));
+  }
+
+  private async courseIndex(site: Site): Promise<Map<number, Course>> {
     const { courses } = await this.listCourses(site.alias, 'all');
-    return new Map(courses.map((c) => [c.id, c.fullname]));
+    return new Map(courses.map((c) => [c.id, c]));
   }
 
   private async client(site: Site): Promise<MoodleClient> {

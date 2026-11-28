@@ -26,15 +26,41 @@ export interface FileInfo {
   modified: string | null;
 }
 
+/** A file's name as the listing tools print it and download_file accepts it: folder sub-path + name. */
+export function fileName(f: Raw): string {
+  const dir = str(f.filepath) && str(f.filepath) !== '/' ? str(f.filepath).replace(/^\//, '') : '';
+  return `${dir}${str(f.filename)}`;
+}
+
+/**
+ * A real stored file. Drops link entries, a book's `structure` entry (type "content"), and the
+ * virtual index.html (size 0) that a page or a book chapter lists for its own HTML.
+ * Area listings (intro, submission, feedback) carry no `type`.
+ */
+export function isListedFile(f: Raw): boolean {
+  if (f.type !== undefined && str(f.type) !== 'file') return false;
+  if (num(f.filesize) === 0 && (!str(f.mimetype) || str(f.mimetype) === 'text/html')) return false;
+  return str(f.filename) !== '';
+}
+
 export function projectFiles(files: unknown): FileInfo[] {
   return arr(files)
-    .filter((f) => str(f.type) !== 'url')
+    .filter(isListedFile)
     .map((f) => ({
-      name: `${str(f.filepath) && str(f.filepath) !== '/' ? str(f.filepath).replace(/^\//, '') : ''}${str(f.filename)}`,
+      name: fileName(f),
       size: num(f.filesize),
       mimetype: str(f.mimetype) || null,
       modified: isoLocal(f.timemodified),
     }));
+}
+
+/** Where a file sits in an activity: its own content, its description, or the student's submission/feedback. */
+export type FileArea = 'content' | 'intro' | 'submission' | 'feedback';
+
+/** Raw entries (with fileurl) for one area; the caller resolves a name against these. */
+export function introFileEntries(record: Raw | null): Raw[] {
+  if (!record) return [];
+  return [...arr(record.introfiles), ...arr(record.introattachments)];
 }
 
 // ---- course contents -------------------------------------------------------------------------
@@ -198,8 +224,29 @@ export interface SubmissionStatus {
   feedback: { grade: string | null; graded_at: string | null; comments: string | null; files: FileInfo[] } | null;
 }
 
+function pluginFileEntries(plugins: unknown): Raw[] {
+  return arr(plugins).flatMap((p) => arr(p.fileareas).flatMap((fa) => arr(fa.files)));
+}
+
 function pluginFiles(plugins: unknown): FileInfo[] {
-  return arr(plugins).flatMap((p) => arr(p.fileareas).flatMap((fa) => projectFiles(fa.files)));
+  return projectFiles(pluginFileEntries(plugins));
+}
+
+/** The submission a student sees: the team's for group assignments, else their own. */
+function currentSubmission(raw: unknown): Raw | null {
+  const last = ((raw ?? {}) as Raw).lastattempt as Raw | undefined;
+  if (!last || typeof last !== 'object') return null;
+  if (last.teamsubmission && typeof last.teamsubmission === 'object') return last.teamsubmission as Raw;
+  return last.submission && typeof last.submission === 'object' ? (last.submission as Raw) : null;
+}
+
+export function submissionFileEntries(raw: unknown): Raw[] {
+  return pluginFileEntries(currentSubmission(raw)?.plugins);
+}
+
+export function feedbackFileEntries(raw: unknown): Raw[] {
+  const fb = ((raw ?? {}) as Raw).feedback;
+  return fb && typeof fb === 'object' ? pluginFileEntries((fb as Raw).plugins) : [];
 }
 
 function pluginText(plugins: unknown, type: string, cap: number): string | null {
@@ -214,7 +261,7 @@ export function projectSubmissionStatus(raw: unknown): SubmissionStatus {
   const r = (raw ?? {}) as Raw;
   const last = (r.lastattempt ?? {}) as Raw;
   const team = last.teamsubmission && typeof last.teamsubmission === 'object' ? (last.teamsubmission as Raw) : null;
-  const sub = team ?? (last.submission && typeof last.submission === 'object' ? (last.submission as Raw) : null);
+  const sub = currentSubmission(raw);
   const fb = r.feedback && typeof r.feedback === 'object' ? (r.feedback as Raw) : null;
   const status = sub ? str(sub.status) || 'new' : 'new';
   const own = team && last.submission && typeof last.submission === 'object' ? str((last.submission as Raw).status) || 'new' : null;
@@ -310,6 +357,14 @@ export const MODULE_DETAIL: Record<string, { fn: string; list: string | null; cm
   // mod_forum_get_forums_by_courses returns a bare array keyed by cmid.
   forum: { fn: 'mod_forum_get_forums_by_courses', list: null, cmidField: 'cmid' },
 };
+
+export function findAssignmentRecord(raw: unknown, cmid: number): Raw | null {
+  for (const c of arr((raw as Raw | null)?.courses)) {
+    const a = arr(c.assignments).find((x) => Number(x.cmid) === cmid);
+    if (a) return a;
+  }
+  return null;
+}
 
 export function findModuleRecord(raw: unknown, modname: string, cmid: number): Raw | null {
   const spec = MODULE_DETAIL[modname];

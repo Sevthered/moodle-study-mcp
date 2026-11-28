@@ -214,7 +214,7 @@ describe('study tools', () => {
       await ok('get_course_contents', { course_id: 101 }),
       await ok('get_course_contents', { course_id: 101, section: 0, include_files: true }),
       await ok('get_course_contents', { course_id: 101, section: 1, include_files: true }),
-      ...(await Promise.all([501, 502, 503, 505, 506].map((cmid) => ok('get_course_item', { cmid })))),
+      ...(await Promise.all([501, 502, 503, 505, 506, 507, 508].map((cmid) => ok('get_course_item', { cmid })))),
       await ok('get_upcoming_deadlines'),
       await ok('get_upcoming_deadlines', { course_id: 102 }),
       await ok('list_assignments'),
