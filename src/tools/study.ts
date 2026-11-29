@@ -8,33 +8,19 @@ import { DATA_NOTE, READ, guarded, refreshArg, result, siteArg } from './common.
 
 const id = (what: string) => z.number().int().positive().describe(what);
 
-// ---- output schemas --------------------------------------------------------------------------
-
-const fileInfo = z.object({ name: z.string(), size: z.number().nullable(), mimetype: z.string().nullable(), modified: z.string().nullable() });
-const itemDate = z.object({ label: z.string(), at: z.string().nullable() });
-const contentItem = z.object({
-  cmid: z.number(),
-  name: z.string(),
-  type: z.string(),
-  available: z.boolean(),
-  dates: z.array(itemDate),
-  done: z.boolean().nullable(),
-  description: z.string().optional(),
-  files: z.array(fileInfo).optional(),
-});
-const contentSection = z.object({ number: z.number(), name: z.string(), available: z.boolean(), summary: z.string().optional(), items: z.array(contentItem) });
-
 // ---- text rendering --------------------------------------------------------------------------
 
 const size = (n: number | null) => (n === null ? '' : n >= 1_048_576 ? ` ${(n / 1_048_576).toFixed(1)} MB` : ` ${Math.max(1, Math.round(n / 1024))} KB`);
-const fileLines = (files: FileInfo[], indent: string) => files.map((f) => `${indent}- file: ${f.name}${size(f.size)}`);
+const fileLines = (files: FileInfo[], indent: string) =>
+  files.map((f) => `${indent}- file: ${f.name}${size(f.size)}${f.mimetype ? ` (${f.mimetype})` : ''}${f.modified ? `, updated ${f.modified.slice(0, 10)}` : ''}`);
 const DOWNLOAD_HINT = 'To read a file\'s text: read_file; to save a file to the student\'s computer: download_file — both with this cmid, the file name as listed and its area.';
-const when = (ts: number | null, now: number) => (ts ? `${isoLocal(ts)} (${relative(ts, now)})` : 'no date');
+const when = (ts: number | null, now: number) => (ts ? `due ${isoLocal(ts)} (${relative(ts, now)})` : 'no due date');
 
 function itemLine(i: ContentItem): string {
   const bits = [`[cmid ${i.cmid}] ${i.type}: ${i.name}`];
   for (const d of i.dates) if (d.at) bits.push(`${d.label} ${d.at}`);
-  if (i.done === true) bits.push('done');
+  // Completion: null means Moodle does not track it for this item.
+  if (i.done !== null) bits.push(i.done ? 'done' : 'not done');
   if (!i.available) bits.push('not available yet');
   return `- ${bits.join(' — ')}`;
 }
@@ -64,7 +50,6 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         include_files: z.boolean().default(false).describe('List files inside resources and folders.'),
         refresh: refreshArg,
       }),
-      outputSchema: z.object({ site: z.string(), course_id: z.number(), course: z.string().nullable(), sections: z.array(contentSection) }),
       annotations: READ,
     },
     async (args) =>
@@ -73,8 +58,8 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const items = r.sections.reduce((n, s) => n + s.items.length, 0);
         const head =
           args.section === undefined
-            ? `Outline of ${r.course ?? 'course'} [${r.courseId}] — ${r.sections.length} section(s), ${items} item(s).`
-            : `Section ${args.section} of ${r.course ?? 'course'} [${r.courseId}].`;
+            ? `Outline of ${r.course ?? 'course'} [${r.courseId}] on ${r.site.alias} — ${r.sections.length} section(s), ${items} item(s).`
+            : `Section ${args.section} of ${r.course ?? 'course'} [${r.courseId}] on ${r.site.alias}.`;
         const lines: string[] = [head, DATA_NOTE];
         for (const s of r.sections) {
           lines.push(`\n## ${s.number}. ${s.name}${s.available ? '' : ' (not available yet)'}`);
@@ -85,11 +70,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
             if (i.files?.length) lines.push(...fileLines(i.files, '  '));
           }
         }
-        return result(
-          lines.join('\n'),
-          { site: r.site.alias, course_id: r.courseId, course: r.course, sections: r.sections },
-          'Ask for one section, or leave include_files off.',
-        );
+        return result(lines.join('\n'), args.section === undefined ? 'Ask for one section, or leave include_files off.' : 'Use get_course_item with a cmid for one item in full.');
       }),
   );
 
@@ -103,36 +84,12 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         'its description, dates, completion, files (names and sizes), the text of a page, a link\'s URL, quiz timing and attempts, or ' +
         'an assignment\'s due and cut-off dates. Use get_submission_status for the student\'s own submission and feedback.',
       inputSchema: z.object({ site: siteArg, cmid: id('Course module id (cmid).'), refresh: refreshArg }),
-      outputSchema: z.object({
-        site: z.string(),
-        item: contentItem.extend({
-          course_id: z.number(),
-          course: z.string().nullable(),
-          section: z.string().nullable(),
-          description: z.string().nullable(),
-          url: z.string().nullable(),
-          content: z.string().nullable(),
-          intro_files: z.array(fileInfo),
-          quiz: z
-            .object({
-              opens: z.string().nullable(),
-              closes: z.string().nullable(),
-              time_limit_minutes: z.number().nullable(),
-              attempts_allowed: z.number().nullable(),
-              max_grade: z.number().nullable(),
-            })
-            .nullable(),
-          assignment: z
-            .object({ id: z.number(), opens: z.string().nullable(), due: z.string().nullable(), cutoff: z.string().nullable(), max_grade: z.number().nullable(), team: z.boolean() })
-            .nullable(),
-        }),
-      }),
       annotations: READ,
     },
     async (args) =>
       guarded('get_course_item', args, async () => {
         const { site, item } = await service.courseItem(args.site, args.cmid, args.refresh);
-        const lines = [`${item.type} [cmid ${item.cmid}] in course ${item.course ?? item.course_id} [${item.course_id}]${item.section ? `, section "${item.section}"` : ''}.`, DATA_NOTE];
+        const lines = [`${item.type} [cmid ${item.cmid}] in course ${item.course ?? item.course_id} [${item.course_id}] on ${site.alias}${item.section ? `, section "${item.section}"` : ''}.`, DATA_NOTE];
         lines.push(`# ${item.name}`);
         if (!item.available) lines.push('Not available to the student yet.');
         for (const d of item.dates) if (d.at) lines.push(`- ${d.label}: ${d.at}`);
@@ -149,28 +106,17 @@ export function registerStudyTools(server: McpServer, service: Service): void {
           );
         }
         if (item.url) lines.push(`- Link: ${item.url}`);
-        if (item.description) lines.push('', '## Description', item.description);
-        if (item.content) lines.push('', '## Page content', item.content);
+        // Files first: the description and page text are long, and a cut must never hide the files.
         if (item.files?.length) lines.push('', '## Files (area "content")', ...fileLines(item.files, ''));
         if (item.intro_files.length) lines.push('', '## Files attached to the description (area "intro")', ...fileLines(item.intro_files, ''));
         if (item.files?.length || item.intro_files.length) lines.push('', DOWNLOAD_HINT);
-        return result(lines.join('\n'), { site: site.alias, item }, 'The page text was cut; the rest is in Moodle.');
+        if (item.description) lines.push('', '## Description', item.description);
+        if (item.content) lines.push('', '## Page content', item.content);
+        return result(lines.join('\n'), 'The page text was cut; the rest is in Moodle.');
       }),
   );
 
   // ---- get_upcoming_deadlines ------------------------------------------------------------------
-  const deadline = z.object({
-    name: z.string(),
-    course_id: z.number().nullable(),
-    course: z.string().nullable(),
-    type: z.string(),
-    event: z.string(),
-    due: z.string().nullable(),
-    relative: z.string(),
-    overdue: z.boolean(),
-    cmid: z.number().nullable(),
-    action: z.string().nullable(),
-  });
   server.registerTool(
     'get_upcoming_deadlines',
     {
@@ -186,7 +132,6 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         include_overdue: z.boolean().default(true),
         refresh: refreshArg,
       }),
-      outputSchema: z.object({ site: z.string(), from: z.string().nullable(), to: z.string().nullable(), deadlines: z.array(deadline), truncated: z.boolean() }),
       annotations: READ,
     },
     async (args) =>
@@ -194,37 +139,20 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const r = await service.deadlines(args.site, { days: args.days, courseId: args.course_id, includeOverdue: args.include_overdue, refresh: args.refresh });
         const now = Date.now();
         const deadlines = r.deadlines.map(({ due_ts, ...d }) => ({ ...d, due: isoLocal(due_ts), relative: relative(due_ts, now) }));
-        const scope = `next ${args.days} day(s)${args.include_overdue ? ' plus overdue' : ''}${args.course_id ? ` in course ${args.course_id}` : ''}`;
+        const scope = `next ${args.days} day(s)${args.include_overdue ? ' plus overdue' : ''}${args.course_id ? ` in course ${args.course_id}` : ''} (${isoLocal(r.from)} to ${isoLocal(r.to)})`;
         const lines = deadlines.length ? [`${deadlines.length} deadline(s) on ${r.site.alias}, ${scope}.`, DATA_NOTE] : [`Nothing due on ${r.site.alias} (${scope}).`];
         for (const d of deadlines) {
           lines.push(
-            `- ${d.overdue ? '**OVERDUE** ' : ''}${d.due} (${d.relative}) — ${d.type} "${d.name}"${d.course ? ` — ${d.course}` : ''}` +
-              `${d.cmid ? ` [cmid ${d.cmid}]` : ''}${d.action ? ` — ${d.action}` : ''}`,
+            `- ${d.overdue ? '**OVERDUE** ' : ''}${d.due} (${d.relative}) — ${d.type || 'event'}${d.event && d.event !== 'due' ? ` (${d.event})` : ''} "${d.name}"` +
+              `${d.course ? ` — ${d.course}` : ''}${d.course_id ? ` [course ${d.course_id}]` : ''}${d.cmid ? ` [cmid ${d.cmid}]` : ''}${d.action ? ` — ${d.action}` : ''}`,
           );
         }
         if (r.truncated) lines.push('\nMore deadlines exist than were returned: use fewer days or a course_id.');
-        return result(
-          lines.join('\n'),
-          { site: r.site.alias, from: isoLocal(r.from), to: isoLocal(r.to), deadlines, truncated: r.truncated },
-          'Use fewer days or a course_id.',
-        );
+        return result(lines.join('\n'), 'Use fewer days or a course_id.');
       }),
   );
 
   // ---- list_assignments ------------------------------------------------------------------------
-  const assignment = z.object({
-    id: z.number(),
-    cmid: z.number(),
-    name: z.string(),
-    course_id: z.number(),
-    course: z.string(),
-    opens: z.string().nullable(),
-    due: z.string().nullable(),
-    cutoff: z.string().nullable(),
-    max_grade: z.number().nullable(),
-    team: z.boolean(),
-    intro: z.string(),
-  });
   server.registerTool(
     'list_assignments',
     {
@@ -235,7 +163,6 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         'open/due/cut-off dates, maximum grade and the start of the instructions. Use get_submission_status with the id for what the ' +
         'student has handed in, and get_course_item with the cmid for the full instructions.',
       inputSchema: z.object({ site: siteArg, course_id: id('Only this course (id from list_courses).').optional(), refresh: refreshArg }),
-      outputSchema: z.object({ site: z.string(), assignments: z.array(assignment) }),
       annotations: READ,
     },
     async (args) =>
@@ -245,10 +172,13 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const assignments = r.assignments.map(({ due_ts: _due, ...a }) => a);
         const lines = assignments.length ? [`${assignments.length} assignment(s) on ${r.site.alias}.`, DATA_NOTE] : [`No assignments on ${r.site.alias}${args.course_id ? ` in course ${args.course_id}` : ''}.`];
         for (const [i, a] of r.assignments.entries()) {
-          lines.push(`- [id ${a.id}, cmid ${a.cmid}] ${a.name} — ${a.course} — due ${when(a.due_ts, now)}${a.cutoff ? `, cut-off ${a.cutoff}` : ''}${a.team ? ' — group' : ''}`);
+          lines.push(
+            `- [id ${a.id}, cmid ${a.cmid}] ${a.name} — ${a.course} [course ${a.course_id}] — ${a.opens ? `opens ${a.opens}, ` : ''}${when(a.due_ts, now)}` +
+              `${a.cutoff ? `, cut-off ${a.cutoff}` : ''}${a.max_grade !== null ? ` — max grade ${a.max_grade}` : ''}${a.team ? ' — group' : ''}`,
+          );
           if (assignments[i]!.intro) lines.push(`  > ${assignments[i]!.intro.replace(/\s*\n\s*/g, ' ')}`);
         }
-        return result(lines.join('\n'), { site: r.site.alias, assignments }, 'Give a course_id.');
+        return result(lines.join('\n'), 'Give a course_id.');
       }),
   );
 
@@ -267,25 +197,6 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         cmid: id('Course module id of the assignment.').optional(),
         refresh: refreshArg,
       }),
-      outputSchema: z.object({
-        site: z.string(),
-        assignment_id: z.number(),
-        cmid: z.number().nullable(),
-        status: z.string(),
-        team: z.boolean(),
-        own_status: z.string().nullable(),
-        attempt: z.number().nullable(),
-        last_modified: z.string().nullable(),
-        locked: z.boolean(),
-        can_edit: z.boolean(),
-        can_submit: z.boolean(),
-        grading_status: z.string().nullable(),
-        graded: z.boolean(),
-        extension_due: z.string().nullable(),
-        files: z.array(fileInfo),
-        online_text: z.string().nullable(),
-        feedback: z.object({ grade: z.string().nullable(), graded_at: z.string().nullable(), comments: z.string().nullable(), files: z.array(fileInfo) }).nullable(),
-      }),
       annotations: READ,
     },
     async (args) =>
@@ -293,8 +204,9 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const r = await service.submissionStatus(args.site, { assignmentId: args.assignment_id, cmid: args.cmid }, args.refresh);
         const s = r.status;
         const lines = [
-          `Assignment ${r.assignmentId}${r.cmid ? ` [cmid ${r.cmid}]` : ''}: ${s.team ? 'group ' : ''}submission ${s.status}${s.own_status ? ` (the student's own: ${s.own_status})` : ''}${s.last_modified ? `, last changed ${s.last_modified}` : ''}${s.attempt && s.attempt > 1 ? `, attempt ${s.attempt}` : ''}.`,
+          `Assignment ${r.assignmentId}${r.cmid ? ` [cmid ${r.cmid}]` : ''} on ${r.site.alias}: ${s.team ? 'group ' : ''}submission ${s.status}${s.own_status ? ` (the student's own: ${s.own_status})` : ''}${s.last_modified ? `, last changed ${s.last_modified}` : ''}${s.attempt && s.attempt > 1 ? `, attempt ${s.attempt}` : ''}.`,
           `Grading: ${s.graded ? 'graded' : 'not graded'}${s.grading_status ? ` (${s.grading_status})` : ''}${s.locked ? '; submissions locked' : ''}${s.extension_due ? `; extension until ${s.extension_due}` : ''}.`,
+          `Can edit: ${s.can_edit ? 'yes' : 'no'}. Can submit for grading: ${s.can_submit ? 'yes' : 'no'}.`,
           DATA_NOTE,
         ];
         if (s.files.length) lines.push('## Files handed in (area "submission")', ...fileLines(s.files, ''));
@@ -302,45 +214,26 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         if (s.feedback) {
           lines.push('## Feedback');
           if (s.feedback.grade) lines.push(`Grade: ${s.feedback.grade}${s.feedback.graded_at ? ` (graded ${s.feedback.graded_at})` : ''}`);
+          else if (s.feedback.graded_at) lines.push(`Graded ${s.feedback.graded_at} (no grade shown)`);
           if (s.feedback.comments) lines.push(s.feedback.comments);
           if (s.feedback.files.length) lines.push('### Feedback files (area "feedback")', ...fileLines(s.feedback.files, ''));
         }
         if (s.files.length || s.feedback?.files.length) {
           lines.push('', r.cmid ? DOWNLOAD_HINT : 'To save one of these files, download_file needs the assignment\'s cmid: find it with list_assignments (course_id of its course).');
         }
-        return result(lines.join('\n'), { site: r.site.alias, assignment_id: r.assignmentId, cmid: r.cmid, ...s }, 'The online text or feedback was cut; the rest is in Moodle.');
+        return result(lines.join('\n'), 'The online text or feedback was cut; the rest is in Moodle.');
       }),
   );
 
   // ---- get_grades ------------------------------------------------------------------------------
-  const gradeItem = z.object({
-    name: z.string(),
-    type: z.string(),
-    module: z.string().nullable(),
-    cmid: z.number().nullable(),
-    grade: z.string().nullable(),
-    range: z.string().nullable(),
-    percentage: z.string().nullable(),
-    weight: z.string().nullable(),
-    feedback: z.string().nullable(),
-    graded_at: z.string().nullable(),
-    hidden: z.boolean(),
-  });
   server.registerTool(
     'get_grades',
     {
       title: 'Grades',
       description:
         'The student\'s own grades. Without course_id: the course total for every course (past ones too). With course_id: every grade ' +
-        'item of that course — grade, range, percentage, weight and the teacher\'s feedback. Ungraded items have grade null.',
+        'item of that course — grade, range, percentage, weight and the teacher\'s feedback. Ungraded items say "no grade yet".',
       inputSchema: z.object({ site: siteArg, course_id: id('Course id from list_courses.').optional(), refresh: refreshArg }),
-      outputSchema: z.object({
-        site: z.string(),
-        course_id: z.number().nullable(),
-        course: z.string().nullable(),
-        courses: z.array(z.object({ course_id: z.number(), course: z.string().nullable(), grade: z.string().nullable() })).nullable(),
-        items: z.array(gradeItem).nullable(),
-      }),
       annotations: READ,
     },
     async (args) =>
@@ -351,18 +244,21 @@ export function registerStudyTools(server: McpServer, service: Service): void {
           lines.push(`Course totals on ${r.site.alias} (${r.courses.length} course(s)).`, DATA_NOTE);
           for (const c of r.courses) lines.push(`- [${c.course_id}] ${c.course ?? 'Unknown course'}: ${c.grade ?? 'no grade yet'}`);
         } else if (r.items) {
-          lines.push(`Grades in ${r.course ?? 'course'} [${r.courseId}] (${r.items.length} item(s)).`, DATA_NOTE);
+          lines.push(`Grades in ${r.course ?? 'course'} [${r.courseId}] on ${r.site.alias} (${r.items.length} item(s)).`, DATA_NOTE);
           for (const g of r.items) {
             const extra = [g.range && `range ${g.range}`, g.percentage && g.percentage, g.weight && `weight ${g.weight}`].filter(Boolean).join(', ');
-            lines.push(`- ${g.type === 'course' ? '**' : ''}${g.name}${g.type === 'course' ? '**' : ''}: ${g.hidden ? 'hidden' : (g.grade ?? '–')}${extra ? ` (${extra})` : ''}${g.cmid ? ` [cmid ${g.cmid}]` : ''}`);
-            if (g.feedback) lines.push(indentBlock(g.feedback, '  > '));
+            lines.push(
+              `- ${g.type === 'course' ? '**' : ''}${g.name}${g.type === 'course' ? '**' : ''}${g.module ? ` (${g.module})` : g.type === 'manual' ? ' (manual item)' : ''}: ` +
+                // A hidden grade shows nothing else of it (percentage and feedback would reveal it).
+                (g.hidden
+                  ? 'hidden by the teacher'
+                  : `${g.grade ?? 'no grade yet'}${extra ? ` (${extra})` : ''}${g.graded_at ? `, graded ${g.graded_at.slice(0, 10)}` : ''}`) +
+                `${g.cmid ? ` [cmid ${g.cmid}]` : ''}`,
+            );
+            if (g.feedback && !g.hidden) lines.push(indentBlock(g.feedback, '  > '));
           }
         }
-        return result(
-          lines.join('\n'),
-          { site: r.site.alias, course_id: r.courseId, course: r.course, courses: r.courses, items: r.items },
-          'Ask for one course.',
-        );
+        return result(lines.join('\n'), r.courses ? 'Ask for one course.' : 'Use get_submission_status for one assignment\'s full feedback.');
       }),
   );
 }

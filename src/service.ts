@@ -4,7 +4,7 @@ import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSour
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
-import { FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
+import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
 import { saveDownload } from './files/save.js';
 import { extract, extractPageImages } from './files/extract.js';
@@ -237,12 +237,13 @@ export class Service {
   async authStatus(alias?: string) {
     const site = await this.sites.resolve(alias);
     const found = await this.tokens.get(site);
-    if (!found) return { site, signedIn: false as const, source: null, info: null, error: null };
+    if (!found) return { site, signedIn: false as const, source: null, info: null, error: null, rejected: false };
     try {
       const info = await this.siteInfo(site, true);
-      return { site, signedIn: true as const, source: found.source, info, error: null };
+      return { site, signedIn: true as const, source: found.source, info, error: null, rejected: false };
     } catch (err) {
-      return { site, signedIn: false as const, source: found.source, info: null, error: (err as Error).message };
+      // Only an auth error means the token is bad; a network or server error says nothing about it.
+      return { site, signedIn: false as const, source: found.source, info: null, error: (err as Error).message, rejected: err instanceof AuthExpiredError };
     }
   }
 
@@ -311,7 +312,7 @@ export class Service {
       id: Number(c.id),
       shortname: String(c.shortname ?? ''),
       fullname: String(c.fullname ?? ''),
-      category: typeof c.coursecategory === 'string' ? c.coursecategory : null,
+      category: typeof c.coursecategory === 'string' ? htmlToText(c.coursecategory) || null : null,
       startdate: iso(c.startdate),
       enddate: iso(c.enddate),
       progress: typeof c.progress === 'number' && c.hasprogress !== false ? Math.round(c.progress) : null,

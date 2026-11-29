@@ -275,6 +275,7 @@ const GRADE_ITEMS = {
       gradeitems: [
         { id: 1, itemname: 'Exercise sheet 1', itemtype: 'mod', itemmodule: 'assign', cmid: 503, gradeformatted: '8,50', rangeformatted: '0,00&ndash;10,00', percentageformatted: '85,00 %', weightformatted: '50,00 %', feedback: '<p>Good work.</p>', gradedategraded: DUE + 86400, gradeishidden: false },
         { id: 2, itemname: 'Quiz 1', itemtype: 'mod', itemmodule: 'quiz', cmid: 504, gradeformatted: '-', rangeformatted: '0,00&ndash;10,00', percentageformatted: '-', weightformatted: '50,00 %', feedback: '', gradeishidden: false },
+        { id: 4, itemname: 'Secret quiz', itemtype: 'mod', itemmodule: 'quiz', cmid: 510, gradeformatted: '9,99', rangeformatted: '0,00&ndash;10,00', percentageformatted: '99,90 %', feedback: '<p>Hidden praise.</p>', gradeishidden: true },
         { id: 3, itemname: null, itemtype: 'course', gradeformatted: '4,25', rangeformatted: '0,00&ndash;10,00', percentageformatted: '42,50 %', feedback: '', gradeishidden: false },
       ],
     },

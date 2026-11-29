@@ -17,7 +17,7 @@ import { sanitiseRelative, sanitiseSegment } from '../src/files/save.js';
 import { FAKE_TOKEN, fileBytes, startFakeMoodle, type FakeMoodle } from './fixtures/fake-moodle.js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
 
-type Result = { content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, any>; isError?: boolean };
+type Result = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
 
 let moodle: FakeMoodle;
 let client: Client;
@@ -29,6 +29,7 @@ const text = (r: Result) => (r.content ?? []).map((c) => c.text ?? '').join('\n'
 const ok = async (name: string, args: Record<string, unknown> = {}) => {
   const r = await call(name, args);
   expect(r.isError, `${name}: ${text(r)}`).toBeFalsy();
+  expect('structuredContent' in r, name).toBe(false);
   return r;
 };
 const fails = async (name: string, args: Record<string, unknown>, pattern: RegExp) => {
@@ -70,28 +71,32 @@ afterEach(async () => {
 
 describe('file listings', () => {
   it('list real files only (no virtual page/chapter HTML, no book structure), with folder sub-paths and areas', async () => {
+    // File names per section of get_course_item's text.
+    const files = (r: Result, heading: string) => {
+      const part = text(r).split(heading)[1]?.split('\n\n')[0] ?? '';
+      return [...part.matchAll(/^- file: (.+?) \d+(?:\.\d)? (?:KB|MB)/gm)].map((m) => m[1]);
+    };
     const folder = await ok('get_course_item', { cmid: 507 });
-    expect(folder.structuredContent!.item.files.map((f: any) => f.name)).toContain('week1/lab.pdf');
+    expect(files(folder, '## Files (area "content")')).toContain('week1/lab.pdf');
     expect(text(folder)).toContain('## Files (area "content")');
     expect(text(folder)).toContain('download_file');
 
     const page = await ok('get_course_item', { cmid: 505 });
-    expect(page.structuredContent!.item.files.map((f: any) => f.name)).toEqual(['figure.png']);
+    expect(files(page, '## Files (area "content")')).toEqual(['figure.png']);
 
     const book = await ok('get_course_item', { cmid: 508 });
-    expect(book.structuredContent!.item.files.map((f: any) => f.name)).toEqual(['11/diagram.png']);
+    expect(files(book, '## Files (area "content")')).toEqual(['11/diagram.png']);
 
     const resource = await ok('get_course_item', { cmid: 502 });
-    expect(resource.structuredContent!.item.intro_files.map((f: any) => f.name)).toEqual(['notes.pdf']);
+    expect(files(resource, '## Files attached to the description (area "intro")')).toEqual(['notes.pdf']);
     expect(text(resource)).toContain('## Files attached to the description (area "intro")');
 
     const assign = await ok('get_course_item', { cmid: 503 });
-    expect(assign.structuredContent!.item.intro_files.map((f: any) => f.name)).toEqual(['sheet1.pdf']);
+    expect(files(assign, '## Files attached to the description (area "intro")')).toEqual(['sheet1.pdf']);
   });
 
   it('get_submission_status shows the cmid (even when asked by assignment id) and file areas', async () => {
     const r = await ok('get_submission_status', { assignment_id: 9001 });
-    expect(r.structuredContent!.cmid).toBe(503);
     expect(text(r)).toContain('[cmid 503]');
     expect(text(r)).toContain('(area "submission")');
     expect(text(r)).toContain('(area "feedback")');
@@ -104,7 +109,7 @@ describe('download_file', () => {
     const target = path.join(fs.realpathSync(downloads), 'ALG-1', 'week1', 'lab.pdf');
     expect(text(r)).toContain(target);
     expect(text(r)).toContain('drag it into the chat');
-    expect(r.structuredContent).toBeUndefined();
+    expect('structuredContent' in r).toBe(false);
     expect(fs.readFileSync(target).equals(fileBytes('8/mod_folder/content/0/week1/lab.pdf', 5000))).toBe(true);
     expect(Math.round(fs.statSync(target).mtimeMs / 1000)).toBe(1788220800);
     // No part files left behind.

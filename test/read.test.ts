@@ -16,7 +16,7 @@ import { makePdf, prose } from './fixtures/make-pdf.js';
 import jpeg from 'jpeg-js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
 
-type Result = { content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, any>; isError?: boolean };
+type Result = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
 
 let moodle: FakeMoodle;
 let client: Client;

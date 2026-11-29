@@ -10,14 +10,11 @@ export const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: t
 
 /**
  * Upper bound for a tool's text block (~10k tokens): past this the model is told how to narrow.
- * structuredContent is not cut here; its size is bounded by the projections instead (field caps in
- * study/project.ts, outline without descriptions or files, Moodle's 50-event limit).
  */
 export const MAX_TEXT = 40_000;
 
 export type ToolResult = {
   content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>;
-  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 };
 
@@ -71,8 +68,12 @@ export async function guarded<T extends Record<string, unknown>>(tool: string, a
   }
 }
 
-/** Text block + structured content, with the text capped and a steer when it is cut. */
-export function result(text: string, structured: Record<string, unknown>, narrow: string): ToolResult {
+/**
+ * One text block, capped, with a steer when it is cut. Text only (S0, D16): Claude Desktop forwards
+ * only text to the model and Claude Code only structuredContent when both exist, so every tool puts
+ * everything in the text and sends no structuredContent.
+ */
+export function result(text: string, narrow: string): ToolResult {
   const capped = text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n\n[Output cut at ${MAX_TEXT} characters. ${narrow}]` : text;
-  return { content: [{ type: 'text', text: capped }], structuredContent: structured };
+  return { content: [{ type: 'text', text: capped }] };
 }
