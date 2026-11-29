@@ -75,7 +75,7 @@ export function registerFileTools(server: McpServer, service: Service): void {
           const images = await service.pageImages(args.site, { cmid: args.cmid, file: args.file, area: args.area }, todo, draw).catch(() => null);
           for (const n of todo) status.set(n, 'none');
           for (const i of images ?? []) {
-            status.set(i.page, 'jpeg' in i ? 'attached' : i.error === 'too_large' ? 'too_large' : 'none');
+            status.set(i.page, 'jpeg' in i ? 'attached' : i.error === 'too_large' ? 'too_large' : i.error === 'blank' ? 'blank' : 'none');
             if ('jpeg' in i) jpegs.set(i.page, i.jpeg);
           }
           if (!images) break;

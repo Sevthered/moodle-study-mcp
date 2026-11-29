@@ -39,11 +39,13 @@ export interface WindowRequest {
 }
 
 /** Each status reads the same length in a marker, so the re-render keeps the first window. */
-export type ImageStatus = 'attached' | 'none' | 'too_large';
+/** `blank`: the page was drawn and nothing is on it (its marker becomes "blank", which is shorter). */
+export type ImageStatus = 'attached' | 'none' | 'too_large' | 'blank';
 const STATUS_TEXT: Record<ImageStatus, string> = {
   attached: '; its image is attached',
   none: '; no usable image in it',
   too_large: '; image too big to send',
+  blank: '', // the marker is replaced by "blank"
 };
 
 export interface Window {
@@ -69,6 +71,7 @@ export function parsePages(spec: string | undefined, total: number, unit: UnitNa
 function marker(n: number, p: ReadPage, continuedFrom: number, unit: UnitName, image?: ImageStatus): string {
   const id = `${unit.one} ${n}${p.label ? `: ${p.label}` : ''}`;
   if (continuedFrom > 0) return `--- ${id} (continued from character ${continuedFrom.toLocaleString('en')}) ---`;
+  if (image === 'blank') return `--- ${id}: blank ---`;
   switch (p.kind) {
     case 'image_only':
       return (
@@ -174,7 +177,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   const shown = cut && cut.page === from && last === from ? `${unit.one} ${from} (part)` : from === last ? `${unit.one} ${from}` : `${unit.many} ${from}\u2013${last}`;
   const attached = imagePages.filter((n) => n <= last && req.imageStatus?.get(n) === 'attached');
   const noText: number[] = [];
-  for (let n = from; n <= last; n++) if (['image_only', 'extraction_gap', 'damaged'].includes(pages[n - 1]!.kind) && !attached.includes(n)) noText.push(n);
+  for (let n = from; n <= last; n++) if (['image_only', 'extraction_gap', 'damaged'].includes(pages[n - 1]!.kind) && !attached.includes(n) && req.imageStatus?.get(n) !== 'blank') noText.push(n);
   const notes: string[] = [];
   const list = (nums: number[]) => {
     const l = ranges(nums);

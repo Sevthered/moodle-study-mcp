@@ -80,7 +80,11 @@ export const READINGS: Record<string, { bytes: Buffer; mimetype: string }> = {
     mimetype: 'application/pdf',
   },
   'gap.pdf': {
-    bytes: makePdf([{ lines: ['Lab marks, group B'] }, { gapLines: 12 }, { gapLines: 12, image: 'tiny' }, { lines: ['    ', '  '] }, { image: true }], { imageSize: [600, 400] }),
+    // 4: spaces only; 6: CID-style space glyphs (as the real file that showed it); 7: a gap that draws nothing.
+    bytes: makePdf(
+      [{ lines: ['Lab marks, group B'] }, { gapLines: 12 }, { gapLines: 12, image: 'tiny' }, { lines: ['    ', '  '] }, { image: true }, { spaceGlyphLines: 1 }, { emptyGapLines: 3 }],
+      { imageSize: [600, 400] },
+    ),
     mimetype: 'application/pdf',
   },
   'stencil.pdf': { bytes: makePdf([{ image: true }], { imageSize: [400, 300], imageMask: true }), mimetype: 'application/pdf' },

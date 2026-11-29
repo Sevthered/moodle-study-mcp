@@ -10,11 +10,12 @@ export interface PageSpec {
   lines?: string[];
   /** The document's image; 'tiny' draws a 2x2 one instead (too small to be worth attaching). */
   image?: boolean | 'tiny';
-  /**
-   * Lines of "text" in a Type3 font whose ToUnicode map turns every glyph into a space: the page
-   * draws visible glyphs (bars) but no text can be extracted, as with a font without a character map.
-   */
+  /** Lines of visible glyphs (bars) in a font without a character map: no text can be extracted. */
   gapLines?: number;
+  /** Lines in that font of a glyph that draws nothing: classed as a gap, drawn blank. */
+  emptyGapLines?: number;
+  /** Lines of glyphs the font maps to U+0020 (as a CID font's space): a page of spaces. */
+  spaceGlyphLines?: number;
   landscape?: boolean;
   fontSize?: number;
 }
@@ -76,19 +77,27 @@ export function makePdf(pages: PageSpec[], opts: { userPassword?: string; imageS
   const tiny = pages.some((p) => p.image === 'tiny')
     ? add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>\nstream\n`, 'latin1'), Buffer.from([20, 20, 20, 230, 230, 230, 230, 230, 230, 20, 20, 20]), Buffer.from('\nendstream', 'latin1')]))
     : 0;
-  // The gap font: four bar-shaped glyphs, codes 1–4, each mapped to U+0020 by its ToUnicode CMap.
+  // Type3 fonts with four bar-shaped glyphs (codes 1–4) and one that draws nothing (code 5).
+  // F2 has no ToUnicode: pdf.js can only give the codes back (control characters), as with a font
+  // without a character map. F3 maps every glyph to U+0020, like a CID font's space glyph (pdf.js
+  // does not flag those as spaces).
   let gapFont = 0;
-  if (pages.some((p) => p.gapLines)) {
+  let spaceFont = 0;
+  if (pages.some((p) => p.gapLines || p.emptyGapLines || p.spaceGlyphLines)) {
     const stream = (body: string) => add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`);
     const procs = [1, 2, 3, 4].map((i) => stream(`600 0 0 0 500 700 d1\n0 0 ${40 + i * 80} ${150 + i * 150} re f`));
+    procs.push(stream('600 0 0 0 500 700 d1'));
+    const type3 = (extra: string) =>
+      add(
+        `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << ${procs.map((o, i) => `/g${i + 1} ${o} 0 R`).join(' ')} >> ` +
+          `/Encoding << /Type /Encoding /Differences [1 /g1 /g2 /g3 /g4 /g5] >> /FirstChar 1 /LastChar 5 /Widths [600 600 600 600 600] /Resources << >>${extra} >>`,
+      );
+    gapFont = type3('');
     const cmap = stream(
-      '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Gap def 1 begincodespacerange <00> <FF> endcodespacerange ' +
-        '4 beginbfchar <01> <0020> <02> <0020> <03> <0020> <04> <0020> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end',
+      '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Sp def 1 begincodespacerange <00> <FF> endcodespacerange ' +
+        '5 beginbfchar <01> <0020> <02> <0020> <03> <0020> <04> <0020> <05> <0020> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end',
     );
-    gapFont = add(
-      `<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << ${procs.map((o, i) => `/g${i + 1} ${o} 0 R`).join(' ')} >> ` +
-        `/Encoding << /Type /Encoding /Differences [1 /g1 /g2 /g3 /g4] >> /FirstChar 1 /LastChar 4 /Widths [600 600 600 600] /Resources << >> /ToUnicode ${cmap} 0 R >>`,
-    );
+    spaceFont = type3(` /ToUnicode ${cmap} 0 R`);
   }
   const kids: number[] = [];
   for (const p of pages) {
@@ -102,10 +111,12 @@ export function makePdf(pages: PageSpec[], opts: { userPassword?: string; imageS
       ops += `BT /F1 ${size} Tf 40 ${(h - 40 - i * leading).toFixed(2)} Td (${esc(line)}) Tj ET\n`;
     });
     for (let i = 0; i < (p.gapLines ?? 0); i++) ops += `BT /F2 28 Tf 50 ${(h - 80 - i * 50).toFixed(2)} Td <0102030401020304> Tj ET\n`;
+    for (let i = 0; i < (p.emptyGapLines ?? 0); i++) ops += `BT /F2 28 Tf 50 ${(h - 80 - i * 50).toFixed(2)} Td <0505050505> Tj ET\n`;
+    for (let i = 0; i < (p.spaceGlyphLines ?? 0); i++) ops += `BT /F3 28 Tf 50 ${(h - 80 - i * 50).toFixed(2)} Td <0102030401020304> Tj ET\n`;
     if (p.image) ops += `q 300 0 0 200 100 300 cm /${p.image === 'tiny' ? 'Im2' : 'Im1'} Do Q\n`;
     const body = Buffer.from(ops, 'latin1');
     const content = add(Buffer.concat([Buffer.from(`<< /Length ${body.length} >>\nstream\n`, 'latin1'), body, Buffer.from('\nendstream', 'latin1')]));
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${content} 0 R /Resources << /Font << /F1 ${font} 0 R${gapFont ? ` /F2 ${gapFont} 0 R` : ''} >> /XObject << /Im1 ${image} 0 R${tiny ? ` /Im2 ${tiny} 0 R` : ''} >> >> >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${content} 0 R /Resources << /Font << /F1 ${font} 0 R${gapFont ? ` /F2 ${gapFont} 0 R /F3 ${spaceFont} 0 R` : ''} >> /XObject << /Im1 ${image} 0 R${tiny ? ` /Im2 ${tiny} 0 R` : ''} >> >> >>`));
   }
   objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;

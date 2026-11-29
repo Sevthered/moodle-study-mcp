@@ -192,6 +192,14 @@ describe('read_file', () => {
     expect(t).not.toContain('Pages without readable text');
     // Review: a page that only draws space characters is blank, not a gap (nothing to draw).
     expect(t).toContain('--- page 4: blank ---');
+    // Live test (Desktop, 0.0.16): a page drawing one CID-font space glyph was taken for a gap.
+    expect(t).toContain('--- page 6: blank ---');
+    // The extracted codes of a font without a character map (control characters) never reach the text.
+    expect(t).not.toMatch(/[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/);
+    // A gap page whose drawing is empty is reported as blank, not as an unreadable page.
+    const p7 = text(await call('read_file', { cmid: 509, file: 'gap.pdf', pages: '7' }));
+    expect(p7).toContain('--- page 7: blank ---');
+    expect(p7).not.toContain('without readable text');
     expect(fileCalls().filter((c) => c.url.includes('gap.pdf'))).toHaveLength(1);
   });
 
@@ -204,7 +212,9 @@ describe('read_file', () => {
       expect(text(first)).toContain('--- page 2: draws text that could not be extracted (font without a character map); no usable image in it ---');
       const again = await call('read_file', { cmid: 509, file: 'gap.pdf' });
       expect(text(again)).toContain('--- page 2: draws text that could not be extracted (font without a character map); no usable image in it ---');
-      expect(worker).toHaveBeenCalledTimes(1);
+      // The failed pages are never sent to the worker again (later pages may be).
+      const failed = worker.mock.calls[0]![2] as number[];
+      for (const call of worker.mock.calls.slice(1)) expect((call[2] as number[]).filter((n) => failed.includes(n))).toEqual([]);
       expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
     } finally {
       worker.mockRestore();

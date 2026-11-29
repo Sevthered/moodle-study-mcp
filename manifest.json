@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "moodle-study-mcp",
   "display_name": "Moodle Study (read-only)",
-  "version": "0.0.16",
+  "version": "0.0.17",
   "description": "Read-only access to your courses on the Moodle™ LMS.",
   "long_description": "A local, read-only MCP server for students using the Moodle™ LMS. Sign in through your institution's normal login in a browser window; the token is stored in your OS keychain and never shown to the model. Works with any Moodle site that has the mobile web service. You are responsible for following your institution's rules on third-party tools and AI; provided as is, without warranty. Not affiliated with Moodle Pty Ltd or any university. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.",
   "author": { "name": "Sevthered" },

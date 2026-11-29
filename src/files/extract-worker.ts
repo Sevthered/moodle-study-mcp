@@ -27,7 +27,8 @@ export interface RawPage {
 }
 
 /** One page image for read_file: a JPEG, or why there is none. */
-export type PageImage = { page: number; jpeg: Uint8Array; width: number; height: number } | { page: number; error: 'no_image' | 'too_large' };
+/** `blank`: the page itself was drawn and nothing is on it. */
+export type PageImage = { page: number; jpeg: Uint8Array; width: number; height: number } | { page: number; error: 'no_image' | 'too_large' | 'blank' };
 
 /** Limits for page images (S0: Desktop forwards up to 3 per call, about 250 KB each). */
 export const IMAGE_LIMITS = { edges: [1400, 1000, 800], qualities: [80, 70, 60, 50], maxBytes: 180 * 1024, minEdge: 200 };
@@ -41,10 +42,20 @@ export type WorkerResult =
 const SHORT = 30;
 
 /** The glyphs of a show-text operator's arguments (spacing numbers and missing glyphs left out). */
-function glyphs(args: unknown): Array<{ isSpace?: boolean }> {
+function glyphs(args: unknown): Array<{ isSpace?: boolean; unicode?: string }> {
   const list = Array.isArray(args) ? args[0] : null;
-  return Array.isArray(list) ? list.filter((g): g is { isSpace?: boolean } => !!g && typeof g === 'object') : [];
+  return Array.isArray(list) ? list.filter((g): g is { isSpace?: boolean; unicode?: string } => !!g && typeof g === 'object') : [];
 }
+
+/**
+ * A glyph that draws text: not a space character. pdf.js flags spaces only in one-byte fonts, so a
+ * glyph the font maps to whitespace (a CID font's space) is a space too. A glyph with no mapping
+ * at all (empty unicode) is text that cannot be extracted.
+ */
+const drawsGlyph = (g: { isSpace?: boolean; unicode?: string }) => !g.isSpace && !/^\s+$/.test(g.unicode ?? '');
+
+/** C0 and C1 control characters (tab and newline kept): what a font without a character map yields. */
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 
 async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   const { OPS } = await getResolvedPDFJS();
@@ -79,7 +90,8 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
       const page = await pdf.getPage(n);
       const view = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
-      let text = content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : '') : '')).join('');
+      // Control characters are dropped: they are not text, only codes of a font without a character map.
+      let text = content.items.map((it) => ('str' in it ? it.str + (it.hasEOL ? '\n' : '') : '')).join('').replace(CONTROL, '');
       // The cap holds per page too: one page with a huge text stream must not overshoot it.
       const cut = text.length > maxChars - total;
       if (cut) text = text.slice(0, maxChars - total);
@@ -88,9 +100,8 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
       if (chars < SHORT) {
         const ops = await page.getOperatorList();
         const hasImage = ops.fnArray.some((op) => imageOps.has(op));
-        // A glyph that is not a space character (pdf.js marks those): a page that only draws
-        // spaces draws no text, whatever its fonts map them to.
-        const drawsText = ops.fnArray.some((op, i) => textOps.has(op) && glyphs(ops.argsArray[i]).some((g) => !g.isSpace));
+        // A page that only draws spaces draws no text.
+        const drawsText = ops.fnArray.some((op, i) => textOps.has(op) && glyphs(ops.argsArray[i]).some(drawsGlyph));
         // Text drawn but none extracted is a gap even beside an image (a logo, or a scan under an
         // unreadable text layer): the page is then drawn whole, which shows both.
         if (chars === 0 && drawsText) kind = 'extraction_gap';
@@ -163,11 +174,11 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 const MAX_PICTURE_PIXELS = 25_000_000;
 
 /** An RGBA image as a JPEG within the size limit (quality, then size, stepped down), or why not. */
-function toJpeg(page: number, img: { data: Uint8Array; width: number; height: number }): PageImage {
+function toJpeg(page: number, img: { data: Uint8Array; width: number; height: number }, flatIs: 'no_image' | 'blank' = 'no_image'): PageImage {
   if (Math.max(img.width, img.height) < IMAGE_LIMITS.minEdge) return { page, error: 'no_image' };
   for (const edge of IMAGE_LIMITS.edges) {
     const small = downscale(img.data, img.width, img.height, edge);
-    if (flat(small)) return { page, error: 'no_image' };
+    if (flat(small)) return { page, error: flatIs };
     for (const quality of IMAGE_LIMITS.qualities) {
       const out = jpeg.encode({ data: small.data, width: small.width, height: small.height }, quality).data;
       if (out.length <= IMAGE_LIMITS.maxBytes) return { page, jpeg: new Uint8Array(out), width: small.width, height: small.height };
@@ -301,7 +312,8 @@ async function renderPage({ doc }: Pdfium, page: number): Promise<PageImage> {
     const scale = IMAGE_LIMITS.edges[0]! / Math.max(w, h);
     if (!Number.isFinite(scale) || scale <= 0) return { page, error: 'no_image' };
     const img = await p.render({ scale, colorSpace: 'RGBA' });
-    return toJpeg(page, img);
+    // The whole page drawn and nothing on it: the page is blank, whatever its text layer said.
+    return toJpeg(page, img, 'blank');
   } catch {
     return { page, error: 'no_image' };
   } finally {
