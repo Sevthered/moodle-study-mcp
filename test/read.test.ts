@@ -136,6 +136,39 @@ describe('read_file', () => {
     expect(fileCalls().filter((c) => c.url.includes('deck.pdf'))).toHaveLength(1);
   });
 
+  it('pages with no usable image do not use up the three images of a call (later rounds try the next image pages)', async () => {
+    const r = await call('read_file', { cmid: 509, file: 'mixed.pdf' });
+    expect(r.isError, text(r)).toBeFalsy();
+    expect((r.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(3);
+    const t = text(r);
+    expect(t.split('\n')[0]).toMatch(/pages 1–6 of 7 .* next: read_file\(cmid=509, file="mixed\.pdf", pages="7"\)$/);
+    expect(t).toContain('Pages shown as images below (no text layer): 2, 5–6.');
+    expect(t).toContain('Pages without readable text: 1, 3–4.');
+    expect(t).toContain('--- page 4: no text layer (scanned or image-only page); no usable image in it ---');
+    expect(t).toContain('--- page 6: no text layer (scanned or image-only page); its image is attached ---');
+    expect(t).not.toContain('--- page 7');
+    // One download for all rounds.
+    expect(fileCalls().filter((c) => c.url.includes('mixed.pdf'))).toHaveLength(1);
+  });
+
+  it('when a later image round fails, the images already made stay and the window ends before the next page not tried', async () => {
+    const real = Service.prototype.pageImages;
+    const spy = vi.spyOn(Service.prototype, 'pageImages').mockImplementationOnce(real).mockRejectedValue(new Error('worker crashed'));
+    try {
+      const r = await call('read_file', { cmid: 509, file: 'mixed.pdf' });
+      expect(r.isError, text(r)).toBeFalsy();
+      expect((r.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(1);
+      const t = text(r);
+      // Round 1: 1 none, 2 attached, 3 none. Round 2 (4, 5) fails: no round 3, page 6 not tried.
+      expect(t.split('\n')[0]).toMatch(/pages 1–5 of 7 .* next: read_file\(cmid=509, file="mixed\.pdf", pages="6-7"\)$/);
+      expect(t).toContain('Pages shown as images below (no text layer): 2.');
+      expect(t).toContain('--- page 5: no text layer (scanned or image-only page); no usable image in it ---');
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('a stencil-mask scan comes out as a readable black-on-white image, not a black square', async () => {
     const r = await call('read_file', { cmid: 509, file: 'stencil.pdf' });
     const img = (r.content as Array<{ type: string; data?: string }>).find((b) => b.type === 'image');
@@ -236,9 +269,35 @@ describe('read_file', () => {
     expect(r).toContain('--- slide 1 ---\nIntro to linear maps\nKernel & image\nRank–nullity\n\nSpeaker notes:\nSay hello first');
     expect(r).not.toMatch(/Speaker notes:\nSay hello first\n7/);
     expect(r).toContain('--- slide 2 ---\nSecond slide');
-    expect(r).toContain('--- slide 3: no text (only images) ---');
+    // Its picture has no image data: nothing to attach.
+    expect(r).toContain('--- slide 3: no text (only images); no usable image in it ---');
     expect(r).toContain('--- slide 4: hidden slide ---\nBackup slide');
     expect(r).toContain('Slides without readable text: 3.');
+  });
+
+  it('PowerPoint: a slide with only pictures comes back as its largest picture (PNG or JPEG); EMF is reported, not attached', async () => {
+    const r = await call('read_file', { cmid: 509, file: 'pictures.pptx' });
+    expect(r.isError, text(r)).toBeFalsy();
+    const imgs = (r.content as Array<{ type: string; data?: string; mimeType?: string }>).filter((b) => b.type === 'image');
+    expect(imgs).toHaveLength(3);
+    const sizes = imgs.map((i) => {
+      expect(i.mimeType).toBe('image/jpeg');
+      const { data, width, height } = jpeg.decode(Buffer.from(i.data!, 'base64'));
+      let light = 0;
+      let dark = 0;
+      for (let p = 0; p < data.length; p += 4) (data[p]! > 200 ? light++ : data[p]! < 60 ? dark++ : 0);
+      expect(Math.min(light, dark)).toBeGreaterThan(data.length / 16);
+      return [width, height];
+    });
+    // Slide 1: the photo, not the blank logo; slide 2: the JPEG; slide 5: the second PNG.
+    expect(sizes).toEqual([[600, 400], [800, 600], [640, 480]]);
+    const t = text(r);
+    expect(t).toContain('Slides shown as images below (the largest picture of each): 1–2, 5.');
+    expect(t).toContain('--- slide 3: no text (only images); no usable image in it ---');
+    expect(t).toContain('Slides without readable text: 3.');
+    expect(t).toContain('--- slide 4 ---\nSummary');
+    expect(t.split('\n')[0]).toMatch(/slides 1–5 of 5 .* end of file$/);
+    expect(fileCalls().filter((c) => c.url.includes('pictures.pptx'))).toHaveLength(1);
   });
 
   it('Excel: one part per 200 rows of a sheet, as a table with dates, strings and booleans; wide, empty and hidden sheets', async () => {
@@ -326,10 +385,25 @@ describe('PDF extraction (unit)', () => {
     const next = () => 'NEXT';
     const first = renderWindow('f.pdf', pages, { maxChars: 30_000, maxImages: 3 }, next, 'NOTE');
     for (const s of ['attached', 'none'] as const) {
-      const again = renderWindow('f.pdf', pages, { maxChars: 30_000, maxImages: 3, imageStatus: new Map(first.imagePages.map((p) => [p, s])) }, next, 'NOTE');
-      expect(again.imagePages).toEqual(first.imagePages);
+      const again = renderWindow('f.pdf', pages, { maxChars: 30_000, maxImages: 3, imageStatus: new Map(first.imagePages.map((p) => [p, s])), final: true }, next, 'NOTE');
+      expect(again.imagePages).toEqual(s === 'attached' ? first.imagePages : []);
       expect(again.text.split('\n')[0]!.replace(/[\d,]+ chars/, '')).toBe(first.text.split('\n')[0]!.replace(/[\d,]+ chars/, ''));
     }
+  });
+
+  it('an image page with no usable image frees its place; a final render ends before a page not tried', () => {
+    const img = { text: '', kind: 'image_only' as const, garbled: false };
+    const pages: ReadPage[] = [img, img, img, img, img];
+    const next = (a: { pages: string }) => `NEXT(${a.pages})`;
+    const req = { maxChars: 30_000, maxImages: 2 };
+    expect(renderWindow('f.pdf', pages, req, next, 'NOTE').imagePages).toEqual([1, 2]);
+    const status = new Map([[1, 'none' as const], [2, 'attached' as const]]);
+    // Page 1 had nothing usable: page 3 is tried next, and the window grows to it.
+    expect(renderWindow('f.pdf', pages, { ...req, imageStatus: status }, next, 'NOTE').imagePages).toEqual([2, 3]);
+    const final = renderWindow('f.pdf', pages, { ...req, imageStatus: status, final: true }, next, 'NOTE');
+    expect(final.imagePages).toEqual([2]);
+    expect(final.text.split('\n')[0]).toContain('pages 1–2 of 5');
+    expect(final.text.split('\n')[0]).toContain('NEXT(3-5)');
   });
 
   it('renderWindow never returns an empty window and never cuts a page except a single oversized one', () => {

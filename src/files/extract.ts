@@ -1,7 +1,11 @@
 import { Worker } from 'node:worker_threads';
 import { Limiter } from '../moodle/limiter.js';
 import { log } from '../log.js';
-import type { DocKind, PageImage, RawPage, WorkerResult } from './extract-worker.js';
+import type { DocKind, PageImage, RawPage, WorkerJob, WorkerResult } from './extract-worker.js';
+
+/** Kinds whose image-only units read_file can attach as images. */
+export type ImageKind = 'pdf' | 'pptx';
+export const IMAGE_KINDS: ReadonlySet<DocKind> = new Set<ImageKind>(['pdf', 'pptx']);
 
 export type { DocKind, PageImage, PageKind, RawPage } from './extract-worker.js';
 
@@ -64,10 +68,13 @@ export async function extract(kind: DocKind, bytes: Uint8Array, limits: Partial<
   return r.pages;
 }
 
-/** JPEGs of the given PDF pages' largest images. The bytes are copied, so the caller keeps them. */
-export async function extractPageImages(bytes: Uint8Array, pages: number[], limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<PageImage[]> {
-  const r = await EXTRACTIONS.run(() => runWorker('pdf-images', 'pdf', { bytes: bytes.slice(), maxChars: 0, imagePages: pages }, { ...EXTRACT_LIMITS, ...limits }));
-  if (!('images' in r)) throw new PdfReadError('crash', message('crash', 'pdf'));
+/**
+ * JPEGs of the largest image on the given PDF pages or PowerPoint slides. The bytes are copied, so
+ * the caller keeps them.
+ */
+export async function extractPageImages(kind: ImageKind, bytes: Uint8Array, pages: number[], limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<PageImage[]> {
+  const r = await EXTRACTIONS.run(() => runWorker(`${kind}-images`, kind, { bytes: bytes.slice(), maxChars: 0, imagePages: pages }, { ...EXTRACT_LIMITS, ...limits }));
+  if (!('images' in r)) throw new PdfReadError('crash', message('crash', kind));
   return r.images;
 }
 
@@ -75,7 +82,7 @@ const EXTRACTIONS = new Limiter(1, 0);
 
 type Done = Extract<WorkerResult, { ok: true }>;
 
-function runWorker(job: DocKind | 'pdf-images', kind: DocKind, data: { bytes: Uint8Array; maxChars: number; imagePages?: number[] }, l: typeof EXTRACT_LIMITS): Promise<Done> {
+function runWorker(job: WorkerJob, kind: DocKind, data: { bytes: Uint8Array; maxChars: number; imagePages?: number[] }, l: typeof EXTRACT_LIMITS): Promise<Done> {
   const bytes = data.bytes;
   return new Promise((resolve, reject) => {
     let settled = false;

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { OfficeError, extractOffice } from '../src/files/office.js';
 import { docKind } from '../src/files/kinds.js';
+import { decodePng, isPng } from '../src/files/png.js';
+import { makePng, stripes } from './fixtures/make-office.js';
 
 const X = '<?xml version="1.0" encoding="UTF-8"?>';
 const W = 'xmlns:w="w" xmlns:mc="mc"';
@@ -151,5 +153,27 @@ describe('text', () => {
     expect(() => docKind('a.doc', 'application/msword')).toThrow(/\.doc/);
     expect(() => docKind('a.png', 'image/png')).toThrow(/images/);
     expect(() => docKind('a.exe', 'application/octet-stream')).toThrow(/\.exe/);
+  });
+});
+
+describe('PNG reader (slide pictures)', () => {
+  it('decodes a PNG to the same RGBA, and refuses what it cannot or must not decode', () => {
+    const rgba = stripes(37, 23);
+    const png = new Uint8Array(makePng(37, 23, rgba));
+    const img = decodePng(png, 1e6)!;
+    expect([img.width, img.height]).toEqual([37, 23]);
+    expect(Buffer.from(img.data).equals(Buffer.from(rgba))).toBe(true);
+    expect(decodePng(png, 37 * 23 - 1)).toBeNull(); // over the pixel limit
+    expect(decodePng(png.subarray(0, png.length - 30), 1e6)).toBeNull(); // cut short
+    expect(isPng(new Uint8Array([0xff, 0xd8, 0xff]))).toBe(false);
+    const zeroWidth = new Uint8Array(makePng(2, 2));
+    zeroWidth.set([0, 0, 0, 0], 16); // IHDR width
+    expect(decodePng(zeroWidth, 1e6)).toBeNull();
+    // Review: 16-bit RGBA inflates to 8 bytes a pixel; refused before inflating, though within maxPixels.
+    const deep = new Uint8Array(makePng(2, 2));
+    new DataView(deep.buffer).setUint32(16, 5000);
+    new DataView(deep.buffer).setUint32(20, 5000);
+    deep[24] = 16;
+    expect(decodePng(deep, 40e6)).toBeNull();
   });
 });

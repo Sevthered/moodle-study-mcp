@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
  */
 export interface PageSpec {
   lines?: string[];
-  image?: boolean;
+  /** The document's image; 'tiny' draws a 2x2 one instead (too small to be worth attaching). */
+  image?: boolean | 'tiny';
   landscape?: boolean;
   fontSize?: number;
 }
@@ -59,6 +60,10 @@ export function makePdf(pages: PageSpec[], opts: { userPassword?: string; imageS
   const image = add(
     Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${iw} /Height ${ih} ${dict} /Length ${pixels.length} >>\nstream\n`, 'latin1'), pixels, Buffer.from('\nendstream', 'latin1')]),
   );
+  // Only documents that use it get the tiny image, so the other fixtures keep their bytes.
+  const tiny = pages.some((p) => p.image === 'tiny')
+    ? add(Buffer.concat([Buffer.from(`<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 12 >>\nstream\n`, 'latin1'), Buffer.from([20, 20, 20, 230, 230, 230, 230, 230, 230, 20, 20, 20]), Buffer.from('\nendstream', 'latin1')]))
+    : 0;
   const kids: number[] = [];
   for (const p of pages) {
     const [w, h] = p.landscape ? [842, 595] : [595, 842];
@@ -70,10 +75,10 @@ export function makePdf(pages: PageSpec[], opts: { userPassword?: string; imageS
     lines.forEach((line, i) => {
       ops += `BT /F1 ${size} Tf 40 ${(h - 40 - i * leading).toFixed(2)} Td (${esc(line)}) Tj ET\n`;
     });
-    if (p.image) ops += `q 300 0 0 200 100 300 cm /Im1 Do Q\n`;
+    if (p.image) ops += `q 300 0 0 200 100 300 cm /${p.image === 'tiny' ? 'Im2' : 'Im1'} Do Q\n`;
     const body = Buffer.from(ops, 'latin1');
     const content = add(Buffer.concat([Buffer.from(`<< /Length ${body.length} >>\nstream\n`, 'latin1'), body, Buffer.from('\nendstream', 'latin1')]));
-    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${content} 0 R /Resources << /Font << /F1 ${font} 0 R >> /XObject << /Im1 ${image} 0 R >> >> >>`));
+    kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${content} 0 R /Resources << /Font << /F1 ${font} 0 R >> /XObject << /Im1 ${image} 0 R${tiny ? ` /Im2 ${tiny} 0 R` : ''} >> >> >>`));
   }
   objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
   objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;

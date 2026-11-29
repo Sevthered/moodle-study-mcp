@@ -32,8 +32,10 @@ export interface WindowRequest {
   maxChars: number;
   /** Image-only pages to attach as images; the window ends before one more (0 = none). */
   maxImages?: number;
-  /** After extraction: whether each image page's image is attached. */
+  /** Image pages already tried: whether each one's image is attached. Only attached ones count toward maxImages. */
   imageStatus?: Map<number, ImageStatus>;
+  /** No more images will be made: an image page not yet tried ends the window. */
+  final?: boolean;
 }
 
 /** Each status reads the same length in a marker, so the re-render keeps the first window. */
@@ -46,7 +48,7 @@ const STATUS_TEXT: Record<ImageStatus, string> = {
 
 export interface Window {
   text: string;
-  /** Image-only pages in the window whose images should be attached (at most maxImages). */
+  /** Image-only pages in the window that are attached or still to try (at most maxImages). */
   imagePages: number[];
 }
 
@@ -119,16 +121,20 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   const maxImages = req.maxImages ?? 0;
   for (let n = from; n <= to; n++) {
     const p = pages[n - 1]!;
+    const tried = req.imageStatus?.get(n);
     if (maxImages > 0 && p.kind === 'image_only') {
-      // At most maxImages images per call: the window ends before the next image page. In the
-      // re-render, an image page without a status was not in the first window: end there too.
-      if (imagePages.length >= maxImages || (req.imageStatus && !req.imageStatus.has(n))) break;
-      imagePages.push(n);
+      // At most maxImages attached images per call; a page with no usable image does not count.
+      // A page not tried yet is one more image to make, unless the call is full or no more will
+      // be made: then the window ends before it.
+      if (tried === undefined) {
+        if (req.final || imagePages.length >= maxImages) break;
+        imagePages.push(n);
+      } else if (tried === 'attached') imagePages.push(n);
     }
     const start = n === from ? offset : 0;
-    // Before images are made, size the marker as "attached": both statuses are the same length, so
-    // the re-render with real statuses keeps exactly this window.
-    const status = req.imageStatus ? req.imageStatus.get(n) : maxImages > 0 && p.kind === 'image_only' ? 'attached' : undefined;
+    // A page not tried yet is sized as "attached": every status is the same length, so a later
+    // render with real statuses keeps at least this window.
+    const status = tried ?? (maxImages > 0 && p.kind === 'image_only' ? 'attached' : undefined);
     const head = marker(n, p, start, unit, status);
     const body = p.text.slice(start);
     const size = head.length + 1 + body.length + 2;
@@ -173,7 +179,10 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
     const l = ranges(nums);
     return l.length > 400 ? `${l.slice(0, l.lastIndexOf(',', 400))}, \u2026 (${nums.length} ${unit.many} in all)` : l;
   };
-  if (attached.length) notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} shown as images below (no text layer): ${list(attached)}. Read them from the images.`);
+  if (attached.length) {
+    const what = unit.one === 'page' ? 'no text layer' : 'the largest picture of each';
+    notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} shown as images below (${what}): ${list(attached)}. Read them from the images.`);
+  }
   if (noText.length) {
     notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} without readable text: ${list(noText)}. Their content is not in this text; to see them, the student can download_file it and drag the file into the chat.`);
   }

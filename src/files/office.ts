@@ -64,6 +64,14 @@ function listZip(bytes: Uint8Array): ZipEntry[] {
 
 /** Inflates only the named entries, within the declared-size caps. Missing names are absent. */
 function readEntries(bytes: Uint8Array, want: (name: string) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  const utf8 = new TextDecoder('utf-8');
+  for (const [name, data] of readBinary(bytes, want)) out.set(name, utf8.decode(data));
+  return out;
+}
+
+/** readEntries, without decoding: the entries' bytes. */
+function readBinary(bytes: Uint8Array, want: (name: string) => boolean): Map<string, Uint8Array> {
   let total = 0;
   let count = 0;
   let files: Record<string, Uint8Array>;
@@ -84,10 +92,7 @@ function readEntries(bytes: Uint8Array, want: (name: string) => boolean): Map<st
     if (err instanceof OfficeError) throw err;
     throw new OfficeError('invalid', 'not a zip');
   }
-  const out = new Map<string, string>();
-  const utf8 = new TextDecoder('utf-8');
-  for (const [name, data] of Object.entries(files)) out.set(name, utf8.decode(data));
-  return out;
+  return new Map(Object.entries(files));
 }
 
 // ---- xml helpers -----------------------------------------------------------------------------
@@ -308,15 +313,24 @@ function slideText(xml: string, skipPlaceholders: RegExp | null): string {
   return out.join('\n');
 }
 
-function pptx(bytes: Uint8Array, maxChars: number): Unit[] {
+/** The presentation's parts and its slides' part names in presentation order (null: missing). */
+function slideParts(bytes: Uint8Array): { parts: Map<string, string>; slides: Array<string | null> } {
   const parts = readEntries(bytes, (n) => n === 'ppt/presentation.xml' || n.endsWith('.rels') || /^ppt\/(slides|notesSlides)\/[^/]+\.xml$/.test(n));
   const pres = parts.get('ppt/presentation.xml');
   if (pres === undefined) throw new OfficeError('invalid', 'no presentation part');
   const presRels = rels(parts.get('ppt/_rels/presentation.xml.rels'), 'ppt');
+  const slides = [...pres.matchAll(/<p:sldId\b[^>]*>/g)].map((m) => {
+    const target = presRels.get(attr(m[0], 'r:id') ?? '')?.target;
+    return target && parts.has(target) ? target : null;
+  });
+  return { parts, slides };
+}
+
+function pptx(bytes: Uint8Array, maxChars: number): Unit[] {
+  const { parts, slides } = slideParts(bytes);
   const units: Unit[] = [];
   let total = 0;
-  for (const m of pres.matchAll(/<p:sldId\b[^>]*>/g)) {
-    const target = presRels.get(attr(m[0], 'r:id') ?? '')?.target;
+  for (const target of slides) {
     const xml = target ? parts.get(target) : undefined;
     if (!target || xml === undefined) {
       // Keep the numbering: slide N here is slide N in PowerPoint.
@@ -340,6 +354,39 @@ function pptx(bytes: Uint8Array, maxChars: number): Unit[] {
     units.push({ text, kind, label: hidden ? 'hidden slide' : undefined, cut });
   }
   return units;
+}
+
+/** Picture files read_file can turn into an image, by extension (the worker checks their first bytes). */
+const PICTURE = /\.(png|jpe?g)$/i;
+
+/**
+ * Each listed slide's largest picture (by its size on the slide), as the file's bytes: PNG or JPEG
+ * only (EMF, WMF, GIF, TIFF and SVG are not decoded). Null for a slide without one.
+ */
+export function slidePictures(bytes: Uint8Array, numbers: number[]): Map<number, Uint8Array | null> {
+  const { parts, slides } = slideParts(bytes);
+  const chosen = new Map<number, string>();
+  for (const n of numbers) {
+    const target = slides[n - 1];
+    const xml = target ? parts.get(target) : undefined;
+    if (!target || xml === undefined) continue;
+    const slideRels = rels(parts.get(relsPath(target)), path.posix.dirname(target));
+    let best: { media: string; area: number } | null = null;
+    for (const pic of xml.matchAll(/<p:pic\b[\s\S]*?<\/p:pic>/g)) {
+      const blip = /<a:blip\b[^>]*>/.exec(pic[0]);
+      const media = blip ? slideRels.get(attr(blip[0], 'r:embed') ?? '')?.target : undefined;
+      if (!media || !PICTURE.test(media)) continue;
+      // The size on the slide is the extent in the shape's transform; an earlier <a:ext> may be an
+      // extension list entry (PowerPoint 2016+ writes one in cNvPr) with no size.
+      const ext = /<a:xfrm\b[\s\S]*?<a:ext\b[^>]*>/.exec(pic[0]);
+      const area = ext ? Number(attr(ext[0], 'cx') ?? 0) * Number(attr(ext[0], 'cy') ?? 0) : 0;
+      if (!best || area > best.area) best = { media, area };
+    }
+    if (best) chosen.set(n, best.media);
+  }
+  const wanted = new Set(chosen.values());
+  const media = wanted.size ? readBinary(bytes, (name) => wanted.has(name)) : new Map<string, Uint8Array>();
+  return new Map(numbers.map((n) => [n, media.get(chosen.get(n) ?? '') ?? null]));
 }
 
 // ---- XLSX ------------------------------------------------------------------------------------

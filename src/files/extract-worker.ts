@@ -11,6 +11,8 @@ import jpeg from 'jpeg-js';
 import type { OfficeKind } from './office.js';
 
 export type DocKind = 'pdf' | OfficeKind;
+/** What a worker does: extract a document's text, or make images of some of its pages or slides. */
+export type WorkerJob = DocKind | 'pdf-images' | 'pptx-images';
 export type PageKind = 'text' | 'image_only' | 'blank' | 'extraction_gap' | 'damaged' | 'not_extracted';
 
 export interface RawPage {
@@ -145,8 +147,24 @@ function flat(img: { data: Uint8Array }): boolean {
 
 /** Images over this many pixels are not decoded (ArrayBuffers are outside the worker's heap limit). */
 const MAX_IMAGE_PIXELS = 40_000_000;
+/** Slide pictures are decoded by our own code, buffers and all: at most 100 MB of RGBA (a 6000x4000 photo fits). */
+const MAX_PICTURE_PIXELS = 25_000_000;
 
-/** The largest image on each page as a JPEG within the size limit (quality, then size, stepped down). */
+/** An RGBA image as a JPEG within the size limit (quality, then size, stepped down), or why not. */
+function toJpeg(page: number, img: { data: Uint8Array; width: number; height: number }): PageImage {
+  if (Math.max(img.width, img.height) < IMAGE_LIMITS.minEdge) return { page, error: 'no_image' };
+  for (const edge of IMAGE_LIMITS.edges) {
+    const small = downscale(img.data, img.width, img.height, edge);
+    if (flat(small)) return { page, error: 'no_image' };
+    for (const quality of IMAGE_LIMITS.qualities) {
+      const out = jpeg.encode({ data: small.data, width: small.width, height: small.height }, quality).data;
+      if (out.length <= IMAGE_LIMITS.maxBytes) return { page, jpeg: new Uint8Array(out), width: small.width, height: small.height };
+    }
+  }
+  return { page, error: 'too_large' };
+}
+
+/** The largest image on each page as a JPEG within the size limit. */
 async function runImages(bytes: Uint8Array, pages: number[]): Promise<WorkerResult> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
   try {
@@ -160,28 +178,7 @@ async function runImages(bytes: Uint8Array, pages: number[]): Promise<WorkerResu
     try {
       const found = await extractImages(pdf, page);
       const big = found.reduce<(typeof found)[number] | null>((m, x) => (!m || x.width * x.height > m.width * m.height ? x : m), null);
-      if (!big || Math.max(big.width, big.height) < IMAGE_LIMITS.minEdge) {
-        images.push({ page, error: 'no_image' });
-        continue;
-      }
-      let done: PageImage | null = null;
-      let blank = false;
-      for (const edge of IMAGE_LIMITS.edges) {
-        const img = downscale(big.data, big.width, big.height, edge);
-        if (flat(img)) {
-          blank = true;
-          break;
-        }
-        for (const quality of IMAGE_LIMITS.qualities) {
-          const out = jpeg.encode({ data: img.data, width: img.width, height: img.height }, quality).data;
-          if (out.length <= IMAGE_LIMITS.maxBytes) {
-            done = { page, jpeg: new Uint8Array(out), width: img.width, height: img.height };
-            break;
-          }
-        }
-        if (done) break;
-      }
-      images.push(done ?? { page, error: blank ? 'no_image' : 'too_large' });
+      images.push(big ? toJpeg(page, big) : { page, error: 'no_image' });
     } catch {
       images.push({ page, error: 'no_image' });
     }
@@ -192,9 +189,43 @@ async function runImages(bytes: Uint8Array, pages: number[]): Promise<WorkerResu
   return { ok: true, images };
 }
 
+/** Each slide's largest picture (PNG or JPEG) as a JPEG within the size limit. */
+async function runSlideImages(bytes: Uint8Array, slides: number[]): Promise<WorkerResult> {
+  const { slidePictures, OfficeError } = await local<typeof import('./office.js')>('office');
+  const { decodePng, isPng } = await local<typeof import('./png.js')>('png');
+  let pictures: Map<number, Uint8Array | null>;
+  try {
+    pictures = slidePictures(bytes, slides);
+  } catch (err) {
+    if (err instanceof OfficeError) return { ok: false, reason: err.reason, message: err.name };
+    throw err;
+  }
+  const images = slides.map((page): PageImage => {
+    const pic = pictures.get(page);
+    try {
+      const img = !pic ? null : isPng(pic) ? decodePng(pic, MAX_PICTURE_PIXELS) : jpegPicture(pic);
+      return img ? toJpeg(page, img) : { page, error: 'no_image' };
+    } catch {
+      return { page, error: 'no_image' };
+    }
+  });
+  return { ok: true, images };
+}
+
+/** A JPEG file → RGBA, within the pixel limit; null when it is not a JPEG jpeg-js can read. */
+function jpegPicture(bytes: Uint8Array): { data: Uint8Array; width: number; height: number } | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxResolutionInMP: MAX_PICTURE_PIXELS / 1e6, maxMemoryUsageInMB: 200 });
+  return { data: img.data, width: img.width, height: img.height };
+}
+
+/** A sibling module of this worker, loaded by URL (see the header). */
+function local<T>(name: string): Promise<T> {
+  return import(new URL(import.meta.url.endsWith('.ts') ? `./${name}.ts` : `./${name}.js`, import.meta.url).href) as Promise<T>;
+}
+
 async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
-  const url = new URL(import.meta.url.endsWith('.ts') ? './office.ts' : './office.js', import.meta.url);
-  const { extractOffice, OfficeError } = (await import(url.href)) as typeof import('./office.js');
+  const { extractOffice, OfficeError } = await local<typeof import('./office.js')>('office');
   try {
     const units = extractOffice(kind, bytes, maxChars);
     return { ok: true, pages: units.map((u) => ({ text: u.text, kind: u.kind, landscape: false, cut: u.cut, label: u.label })) };
@@ -205,8 +236,10 @@ async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number):
 }
 
 if (parentPort) {
-  const { bytes, maxChars, kind, imagePages } = workerData as { bytes: Uint8Array; maxChars: number; kind: DocKind | 'pdf-images'; imagePages?: number[] };
-  (kind === 'pdf-images' ? runImages(bytes, imagePages ?? []) : kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars)).then(
+  const { bytes, maxChars, kind, imagePages } = workerData as { bytes: Uint8Array; maxChars: number; kind: WorkerJob; imagePages?: number[] };
+  const job =
+    kind === 'pdf-images' ? runImages(bytes, imagePages ?? []) : kind === 'pptx-images' ? runSlideImages(bytes, imagePages ?? []) : kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars);
+  job.then(
     (result) => parentPort!.postMessage(result),
     // An unexpected exception is our bug, not a bad file: say so honestly.
     (err) => parentPort!.postMessage({ ok: false, reason: 'crash', message: (err as Error)?.name ?? 'Error' } satisfies WorkerResult),

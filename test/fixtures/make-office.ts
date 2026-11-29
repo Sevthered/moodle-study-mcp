@@ -1,4 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
+import { crc32, deflateSync } from 'node:zlib';
+import jpeg from 'jpeg-js';
 
 /** Minimal real OOXML files for tests (invented content only). */
 const xml = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${body}`;
@@ -87,4 +89,62 @@ export function makeZip(): Buffer {
 /** An honest zip bomb: one entry that declares 60 MB of zeros (over the 50 MB per-entry cap). */
 export function makeBombDocx(): Buffer {
   return Buffer.from(zipSync({ 'word/document.xml': new Uint8Array(60 * 1_048_576) }, { level: 9 }));
+}
+
+/** A stripe pattern ("photo of the board"), as RGBA. */
+export function stripes(w: number, h: number): Uint8Array {
+  const px = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px.fill(((x >> 3) + (y >> 3)) % 2 ? 230 : 20, (y * w + x) * 4, (y * w + x) * 4 + 3), (px[(y * w + x) * 4 + 3] = 255);
+  return px;
+}
+
+/** A minimal PNG (8-bit RGBA, no filtering). */
+export function makePng(w: number, h: number, rgba = stripes(w, h)): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const raw = Buffer.alloc(h * (1 + w * 4));
+  for (let y = 0; y < h; y++) raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * (1 + w * 4) + 1);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const pic = (rId: string, cx: number, cy: number) =>
+  // cNvPr with an extension list, as PowerPoint 2016+ writes it: its <a:ext> has no size.
+  `<p:pic><p:nvPicPr><p:cNvPr id="4" name="Picture"><a:extLst><a:ext uri="{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}"/></a:extLst></p:cNvPr></p:nvPicPr><p:blipFill><a:blip r:embed="${rId}"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm></p:spPr></p:pic>`;
+
+/**
+ * Slides of pictures only: 1 a small logo and a large PNG photo, 2 a JPEG, 3 an EMF drawing (not
+ * decoded), 4 text, 5 another PNG.
+ */
+export function makePicturePptx(): Buffer {
+  const slides = [
+    { body: pic('rId1', 500, 500) + pic('rId2', 6000, 4000), rels: [rel('rId1', 'image', '../media/logo.png'), rel('rId2', 'image', '../media/photo.png')] },
+    { body: pic('rId1', 6000, 4000), rels: [rel('rId1', 'image', '../media/board.jpeg')] },
+    { body: pic('rId1', 6000, 4000), rels: [rel('rId1', 'image', '../media/drawing.emf')] },
+    { body: shape(['Summary']), rels: [] },
+    { body: pic('rId1', 6000, 4000), rels: [rel('rId1', 'image', '../media/photo2.png')] },
+  ];
+  const files: Record<string, Uint8Array> = {
+    'ppt/presentation.xml': strToU8(xml(`<p:presentation ${P}><p:sldIdLst>${slides.map((_, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 1}"/>`).join('')}</p:sldIdLst></p:presentation>`)),
+    'ppt/_rels/presentation.xml.rels': strToU8(rels(...slides.map((_, i) => rel(`rId${i + 1}`, 'slide', `slides/slide${i + 1}.xml`)))),
+    'ppt/media/logo.png': makePng(400, 300, new Uint8Array(400 * 300 * 4).fill(255)),
+    'ppt/media/photo.png': makePng(600, 400),
+    'ppt/media/photo2.png': makePng(640, 480),
+    'ppt/media/board.jpeg': jpeg.encode({ data: stripes(800, 600), width: 800, height: 600 }, 90).data,
+    'ppt/media/drawing.emf': new Uint8Array([1, 0, 0, 0]),
+  };
+  slides.forEach((s, i) => {
+    files[`ppt/slides/slide${i + 1}.xml`] = strToU8(slide(s.body));
+    files[`ppt/slides/_rels/slide${i + 1}.xml.rels`] = strToU8(rels(...s.rels));
+  });
+  return Buffer.from(zipSync(files));
 }

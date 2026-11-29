@@ -8,7 +8,7 @@ import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSig
 import { downloadSettings } from './files/settings.js';
 import { envSetting } from './config/env.js';
 import { saveDownload } from './files/save.js';
-import { extract, extractPageImages } from './files/extract.js';
+import { extract, extractPageImages, IMAGE_KINDS, type ImageKind } from './files/extract.js';
 import { docKind } from './files/kinds.js';
 import { cleanPage, isGarbled, recombineAccents } from './files/pdf-text.js';
 import type { ReadPage } from './files/paging.js';
@@ -601,8 +601,8 @@ export class Service {
 
   /**
    * The text of one listed file, unit by unit. The whole file is extracted once (in a worker) and
-   * the texts are cached for 10 minutes. The bytes are kept (at most two files) only for a PDF with
-   * image-only pages, so their images can be made without a new download.
+   * the texts are cached for 10 minutes. The bytes are kept (at most two files) only for a PDF or a
+   * PowerPoint file with image-only pages or slides, so their images can be made without a new download.
    */
   async readFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
     const { site, entry, name, kind, key, client } = await this.readable(alias, ref);
@@ -611,8 +611,8 @@ export class Service {
       const started = Date.now();
       const bytes = await this.fileBytes(client, String(entry.fileurl));
       // The worker gets its own copy only when the bytes may be needed again for page images.
-      const raw = await extract(kind, bytes, {}, kind === 'pdf');
-      if (kind === 'pdf' && raw.some((p) => p.kind === 'image_only')) await this.bytesCache.get(key, TTL.contents, async () => bytes);
+      const raw = await extract(kind, bytes, {}, IMAGE_KINDS.has(kind));
+      if (IMAGE_KINDS.has(kind) && raw.some((p) => p.kind === 'image_only')) await this.bytesCache.get(key, TTL.contents, async () => bytes);
       // PDF text needs the accent and whitespace clean-up; Office and text files keep their layout
       // (indentation in code, tabs), only normalised to NFC.
       const texts = kind === 'pdf' ? recombineAccents(raw.map((p) => p.text)).map(cleanPage) : raw.map((p) => trimLineEnds(p.text.normalize('NFC')));
@@ -624,13 +624,13 @@ export class Service {
     return { site, name, kind, pages };
   }
 
-  /** JPEGs of image-only PDF pages (read_file attaches at most three per call). */
+  /** JPEGs of image-only PDF pages or PowerPoint slides (read_file attaches at most three per call). */
   async pageImages(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, pages: number[]) {
     const { site, entry, kind, key, client } = await this.readable(alias, ref);
-    if (kind !== 'pdf' || !pages.length) return [];
+    if (!IMAGE_KINDS.has(kind) || !pages.length) return [];
     const started = Date.now();
     const bytes = await this.forgetListingIfGone(site, () => this.bytesCache.get(key, TTL.contents, () => this.fileBytes(client, String(entry.fileurl))));
-    const images = await extractPageImages(bytes, pages);
+    const images = await extractPageImages(kind as ImageKind, bytes, pages);
     const sizes = images.map((i) => ('jpeg' in i ? i.jpeg.length : 0));
     log('info', `page images: ${sizes.filter(Boolean).length}/${pages.length}, ${sizes.reduce((a, b) => a + b, 0)} bytes in ${Date.now() - started} ms`);
     return images;
