@@ -3,13 +3,16 @@ import { Service, otherLogins } from './service.js';
 import { decodeAppToken, isMoodleToken, launchUrl, newPassport } from './auth/apptoken.js';
 import { redact } from './redact.js';
 import { VERSION } from './server.js';
+import { PRESETS } from './presets.js';
 
 const HELP = `moodle-study-mcp ${VERSION} — read-only MCP server for the Moodle™ LMS
 
 Usage:
   moodle-study-mcp                      start the MCP server on stdio (what MCP clients run)
   moodle-study-mcp add-site <url> [--alias A] [--default]
-  moodle-study-mcp add-site --preset uab [--year 2026-27] [--default]
+                                        your Moodle's address, e.g. https://moodle.example.edu
+  moodle-study-mcp add-site --preset <id> [--year 2026-27] [--default]
+                                        shortcut for an institution with one site per year (presets: ${Object.keys(PRESETS).join(', ')})
   moodle-study-mcp sites                list configured sites
   moodle-study-mcp login [--site A]     sign in through your browser (Chrome or Edge)
   moodle-study-mcp login --manual [--site A]
@@ -83,7 +86,7 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
       }
       case 'sites': {
         const rows = await service.listSites();
-        if (!rows.length) say('No sites. Add one: moodle-study-mcp add-site --preset uab');
+        if (!rows.length) say('No sites. Add one: moodle-study-mcp add-site https://moodle.example.edu (your Moodle\'s address)');
         for (const r of rows) {
           say(`${r.isDefault ? '*' : ' '} ${r.site.alias.padEnd(12)} ${r.site.wwwroot}  ${r.info ? `signed in (${r.source}), Moodle ${r.info.release}` : r.error ? `error: ${redact(r.error)}` : 'not signed in'}`);
         }

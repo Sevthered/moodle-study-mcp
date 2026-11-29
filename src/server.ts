@@ -7,10 +7,10 @@ import { DATA_NOTE, READ, guarded, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 import { registerFileTools } from './tools/files.js';
 
-export const VERSION = '0.0.15';
+export const VERSION = '0.0.16';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle: courses, course contents, deadlines, assignments, submission status and grades.
-- Start with list_sites. If no site is configured, call add_site (UAB students: preset "uab").
+- Start with list_sites. If no site is configured, call add_site with the address the student opens their Moodle at (e.g. https://moodle.example.edu); an institution preset is an optional shortcut.
 - If a site is not signed in, call login: a browser window opens and the student signs in there. Never ask the student for a password or token.
 - Usual flow: list_courses → get_course_contents (outline) → get_course_contents with section, or get_course_item for one activity. "What is due?" → get_upcoming_deadlines, then get_submission_status. "How am I doing?" → get_grades.
 - Course files: get_course_item or get_submission_status lists them with their area. read_file returns a file's text (PDF, Word, PowerPoint, Excel, text and code) a window at a time, with scanned PDF pages and picture-only slides as images; download_file saves a file to the student's computer.
@@ -54,7 +54,7 @@ export function createServer(service = new Service()): McpServer {
                   ` — sign-in methods: ${s.loginMethods.join(', ')}`,
               )
               .join('\n')
-          : 'No Moodle site configured yet. Use add_site (UAB students: preset "uab").';
+          : 'No Moodle site configured yet. Use add_site with the address the student opens their Moodle at (e.g. https://moodle.example.edu).';
         // A token pasted in the extension settings only works once its site is added.
         const pending = await service.envSiteToAdd();
         const hint = pending ? `\nA token for ${pending} is set in the extension settings, but that site is not added yet: call add_site with url "${pending}".` : '';
@@ -100,7 +100,8 @@ export function createServer(service = new Service()): McpServer {
     {
       title: 'Add a Moodle site',
       description:
-        'Adds a Moodle site by URL, or by preset (e.g. preset "uab" with year "2026-27"; the year defaults to the current academic year). ' +
+        'Adds a Moodle site by its URL: the address the student opens their Moodle at, e.g. https://moodle.example.edu. ' +
+        'Some institutions with one site per academic year also have a preset (e.g. preset "uab" with year "2026-27"; the year defaults to the current one). ' +
         'Checks that the site has the Moodle mobile web service. Stores no secret.',
       inputSchema: z.object({
         url: z.string().max(300).optional().describe('Site root URL, e.g. https://moodle.example.edu'),
