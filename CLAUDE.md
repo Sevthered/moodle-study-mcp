@@ -7,8 +7,9 @@ preset.
 
 ## Status
 
-v1.0 tools done; **v1.1 course files in progress** (`download_file` first). If `wiki/` exists
-(maintainer's private notes, not in git), start at `wiki/hot.md`.
+v1.0 and v1.1 tools done (`download_file`, `read_file` for PDF, Office, text); every tool returns text
+only. Next: Windows proof in CI, then release. If `wiki/` exists (maintainer's private notes, not in
+git), start at `wiki/hot.md`.
 
 ## Stack
 
