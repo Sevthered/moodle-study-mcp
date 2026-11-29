@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import type { Service } from '../service.js';
 import { OVERDUE_DAYS } from '../service.js';
-import type { ContentItem, FileInfo } from '../study/project.js';
+import type { ContentItem, FileInfo, SubmissionStatus } from '../study/project.js';
 import { isoLocal, relative } from '../text.js';
 import { DATA_NOTE, READ, guarded, refreshArg, result, siteArg } from './common.js';
 
@@ -23,6 +23,24 @@ function itemLine(i: ContentItem): string {
   if (i.done !== null) bits.push(i.done ? 'done' : 'not done');
   if (!i.available) bits.push('not available yet');
   return `- ${bits.join(' — ')}`;
+}
+
+/**
+ * What the student can still do, in Moodle's terms. cansubmit is the "Submit assignment" button
+ * (mod/assign/locallib.php show_submit_button, MOODLE_405_STABLE): false when the work is already
+ * submitted, when nothing has been added yet, or when the assignment has no draft step (then adding
+ * work is handing it in). A bare "can submit: no" reads as "you cannot hand it in", which is wrong.
+ */
+export function submitLine(s: SubmissionStatus): string {
+  const edit = `Can add or change the submission: ${s.can_edit ? 'yes' : 'no'}${s.locked ? ' (locked by the teacher)' : ''}.`;
+  if (s.can_submit) return `${edit} It is a draft: it is handed in only after the "Submit assignment" step.`;
+  if (s.status === 'submitted') return `${edit} It has been submitted for grading.`;
+  if (s.own_status === 'submitted') return `${edit} The student has submitted; the group submission waits for other members.`;
+  if (!s.files.length && !s.online_text) {
+    if (!s.can_edit) return `${edit} Nothing has been handed in, and submissions are not open to this student now (not open yet, past the cut-off date, or locked).`;
+    return `${edit} Nothing has been added yet. After adding work, the status shows whether it already counts as handed in, or needs the "Submit assignment" step.`;
+  }
+  return `${edit} This assignment has no separate "Submit assignment" step${s.status === 'draft' ? ' available now' : ''}.`;
 }
 
 function indentBlock(text: string, indent: string): string {
@@ -206,7 +224,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         const lines = [
           `Assignment ${r.assignmentId}${r.cmid ? ` [cmid ${r.cmid}]` : ''} on ${r.site.alias}: ${s.team ? 'group ' : ''}submission ${s.status}${s.own_status ? ` (the student's own: ${s.own_status})` : ''}${s.last_modified ? `, last changed ${s.last_modified}` : ''}${s.attempt && s.attempt > 1 ? `, attempt ${s.attempt}` : ''}.`,
           `Grading: ${s.graded ? 'graded' : 'not graded'}${s.grading_status ? ` (${s.grading_status})` : ''}${s.locked ? '; submissions locked' : ''}${s.extension_due ? `; extension until ${s.extension_due}` : ''}.`,
-          `Can edit: ${s.can_edit ? 'yes' : 'no'}. Can submit for grading: ${s.can_submit ? 'yes' : 'no'}.`,
+          submitLine(s),
           DATA_NOTE,
         ];
         if (s.files.length) lines.push('## Files handed in (area "submission")', ...fileLines(s.files, ''));

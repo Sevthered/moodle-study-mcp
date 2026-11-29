@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createServer } from '../src/server.js';
+import { submitLine } from '../src/tools/study.js';
 import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
@@ -173,7 +174,7 @@ describe('study tools', () => {
   it('get_submission_status: own submission and feedback, by id or cmid; never sends a userid', async () => {
     const r = await ok('get_submission_status', { assignment_id: 9001 });
     const t = text(r);
-    expect(t).toMatch(/^Assignment 9001 \[cmid 503\] on moodle: submission submitted, last changed .*\.\nGrading: graded \(released\)\.\nCan edit: no\. Can submit for grading: no\./);
+    expect(t).toMatch(/^Assignment 9001 \[cmid 503\] on moodle: submission submitted, last changed .*\.\nGrading: graded \(released\)\.\nCan add or change the submission: no\. It has been submitted for grading\./);
     expect(t).not.toMatch(/attempt \d|group/);
     expect(t).toContain('## Online text\nMy answer.');
     expect(t).toMatch(/## Files handed in \(area "submission"\)\n- file: answers\.pdf 3 KB \(application\/pdf\), updated [\d-]+\n## Online text/);
@@ -183,7 +184,7 @@ describe('study tools', () => {
     const team = await ok('get_submission_status', { cmid: 601 });
     const tt = text(team);
     expect(tt).toMatch(/^Assignment 9002 \[cmid 601\] on moodle: group submission draft \(the student's own: submitted\)/);
-    expect(tt).toContain('Can edit: yes. Can submit for grading: yes.');
+    expect(tt).toContain('Can add or change the submission: yes. It is a draft: it is handed in only after the "Submit assignment" step.');
     expect(tt).toMatch(/^- file: draft\.pdf/m);
     expect(tt).not.toContain('## Feedback');
     expect(text(await ok('get_submission_status', { assignment_id: 9001 }))).not.toContain("the student's own");
@@ -192,6 +193,16 @@ describe('study tools', () => {
     expect(wrong.isError).toBe(true);
     expect(text(wrong)).toMatch(/is a page, not an assignment/);
     expect((await call('get_submission_status', {})).isError).toBe(true);
+  });
+
+  it('submitLine: says what "cansubmit" means instead of "cannot submit" (Moodle show_submit_button)', () => {
+    const base = { status: 'new', team: false, own_status: null, attempt: 1, last_modified: null, locked: false, can_edit: true, can_submit: false, grading_status: null, graded: false, extension_due: null, files: [], online_text: null, feedback: null };
+    // Nothing added yet: cansubmit is false, but the student can still hand work in.
+    expect(submitLine(base)).toBe('Can add or change the submission: yes. Nothing has been added yet. After adding work, the status shows whether it already counts as handed in, or needs the "Submit assignment" step.');
+    expect(submitLine({ ...base, status: 'draft', online_text: 'x', can_submit: true })).toMatch(/It is a draft: it is handed in only after the "Submit assignment" step\.$/);
+    expect(submitLine({ ...base, can_edit: false })).toBe('Can add or change the submission: no. Nothing has been handed in, and submissions are not open to this student now (not open yet, past the cut-off date, or locked).');
+    expect(submitLine({ ...base, status: 'submitted', can_edit: false, locked: true })).toBe('Can add or change the submission: no (locked by the teacher). It has been submitted for grading.');
+    expect(submitLine({ ...base, team: true, status: 'draft', own_status: 'submitted', online_text: 'x' })).toMatch(/group submission waits for other members/);
   });
 
   it('get_grades: course totals with names, then one course with its own user id', async () => {
