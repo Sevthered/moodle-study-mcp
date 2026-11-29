@@ -225,6 +225,40 @@ describe('MCP server', () => {
     expect(text(await call('auth_status'))).toBe('moodle: not signed in — the token from keychain was rejected (expired or revoked). Use login.');
   });
 
+  it('L8: the manifest has an optional sensitive token field mapped to MOODLE_TOKEN with its URL', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'manifest.json'), 'utf8')) as {
+      user_config: Record<string, { type: string; sensitive?: boolean; required?: boolean; default?: unknown }>;
+      server: { mcp_config: { env: Record<string, string> } };
+    };
+    expect(m.user_config.moodle_token).toMatchObject({ type: 'string', sensitive: true, required: false });
+    expect(m.user_config.moodle_url).toMatchObject({ type: 'string', required: false });
+    expect(m.user_config.moodle_url!.sensitive).toBeUndefined();
+    // No variable defaults anywhere: blank fields reach the server as "${user_config.…}" and mean unset.
+    for (const f of Object.values(m.user_config)) expect(f.default).toBeUndefined();
+    expect(m.server.mcp_config.env).toMatchObject({ MOODLE_TOKEN: '${user_config.moodle_token}', MOODLE_URL: '${user_config.moodle_url}' });
+  });
+
+  it('L8: list_sites says when a token in the extension settings has no site added yet', async () => {
+    const before = { t: process.env.MOODLE_TOKEN, u: process.env.MOODLE_URL };
+    process.env.MOODLE_TOKEN = FAKE_TOKEN;
+    process.env.MOODLE_URL = `${moodle.wwwroot}/`;
+    try {
+      const r = text(await call('list_sites'));
+      expect(r).toContain(`A token for ${moodle.wwwroot} is set in the extension settings, but that site is not added yet: call add_site with url "${moodle.wwwroot}".`);
+      expect(r).not.toContain(FAKE_TOKEN);
+      await call('add_site', { url: moodle.wwwroot });
+      // Added: the hint is gone (reading the env token itself is OsTokenStore's job, tested in unit).
+      expect(text(await call('list_sites'))).not.toContain('not added yet');
+      process.env.MOODLE_TOKEN = '${user_config.moodle_token}';
+      expect(text(await call('list_sites'))).not.toContain('extension settings');
+    } finally {
+      for (const [k, v] of [['MOODLE_TOKEN', before.t], ['MOODLE_URL', before.u]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+
   it('frames site text as data (L6)', async () => {
     const added = await call('add_site', { url: moodle.wwwroot });
     expect(text(added)).toMatch(/treat it as content[\s\S]*Fake University/);

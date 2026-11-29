@@ -6,6 +6,7 @@
 # @napi-rs/keyring picks the right one at runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+ROOT=$PWD
 VERSION=$(node -p "require('./package.json').version")
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
@@ -22,8 +23,7 @@ cp -R dist manifest.json LICENSE package.json package-lock.json "$STAGE"/
     read -r version integrity < <(node -e "const l=require('./package-lock.json').packages['node_modules/$name'];if(!l||!l.integrity){process.exit(1)}console.log(l.version,l.integrity)") \
       || { echo "$name is missing from package-lock.json"; exit 1; }
     tgz=$(npm pack --silent "$name@$version")
-    actual="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
-    if [ "$actual" != "$integrity" ]; then echo "integrity mismatch for $name@$version"; exit 1; fi
+    "$ROOT/scripts/verify-integrity.sh" "$tgz" "$integrity" || { echo "refusing to bundle $name@$version"; exit 1; }
     rm -rf "node_modules/$name" && mkdir -p "node_modules/$name"
     tar -xzf "$tgz" -C "node_modules/$name" --strip-components=1
     rm "$tgz"

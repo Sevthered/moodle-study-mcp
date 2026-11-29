@@ -1,4 +1,5 @@
 import { envSuffix, normalizeWwwroot, type Site } from '../config/sites.js';
+import { envSetting } from '../config/env.js';
 import { log } from '../log.js';
 
 const SERVICE = 'moodle-study-mcp';
@@ -48,10 +49,11 @@ export class OsTokenStore implements TokenStore {
   /** The env token for this site, if a token variable is set and its URL variable matches. */
   private fromEnv(site: Site): string | null {
     for (const tokenVar of [envVarFor(site.alias), 'MOODLE_TOKEN']) {
-      const token = this.env[tokenVar]?.trim();
+      // A blank Claude Desktop setting arrives as a literal "${user_config.…}": unset, never a token.
+      const token = envSetting(tokenVar, this.env);
       if (!token) continue;
       const urlVar = urlVarFor(tokenVar);
-      const url = this.env[urlVar]?.trim();
+      const url = envSetting(urlVar, this.env);
       let matches = false;
       try {
         matches = !!url && normalizeWwwroot(url) === site.wwwroot;

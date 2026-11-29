@@ -154,6 +154,22 @@ describe('study tools', () => {
     expect(text(await ok('get_upcoming_deadlines', { include_overdue: false }))).not.toContain('OVERDUE');
   });
 
+  it('get_upcoming_deadlines says when Moodle\'s 50-event limit cut the list', async () => {
+    const busy = await startFakeMoodle({ extraEvents: 60 });
+    try {
+      await ok('add_site', { url: busy.wwwroot, alias: 'busy' });
+      await ok('login', { site: 'busy' });
+      const t = text(await ok('get_upcoming_deadlines', { site: 'busy' }));
+      expect(t.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(50);
+      expect(t).toMatch(/^50 deadline\(s\) on busy/);
+      expect(t).toContain('More deadlines exist than were returned: use fewer days or a course_id.');
+      // Under the limit: no such line.
+      expect(text(await ok('get_upcoming_deadlines'))).not.toContain('More deadlines exist');
+    } finally {
+      await busy.close();
+    }
+  });
+
   it('list_assignments: current courses, due date order, intro clipped; scale grades are not maxima', async () => {
     const r = await ok('list_assignments');
     const p = callsTo('mod_assign_get_assignments').at(-1)!.params;

@@ -6,6 +6,7 @@ import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
 import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
+import { envSetting } from './config/env.js';
 import { saveDownload } from './files/save.js';
 import { extract, extractPageImages } from './files/extract.js';
 import { docKind } from './files/kinds.js';
@@ -256,6 +257,23 @@ export class Service {
   }
 
   // ---- reads ---------------------------------------------------------------------------------
+
+  /**
+   * A token set in the client config (MOODLE_TOKEN + MOODLE_URL) for a site that is not added yet:
+   * the URL, so list_sites can say "add_site with this URL". Never the token.
+   */
+  async envSiteToAdd(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+    const url = envSetting('MOODLE_URL', env);
+    if (!url || !envSetting('MOODLE_TOKEN', env)) return null;
+    let wwwroot: string;
+    try {
+      wwwroot = normalizeWwwroot(url);
+    } catch {
+      return null;
+    }
+    const config = await this.sites.load();
+    return config.sites.some((s) => s.wwwroot === wwwroot) ? null : wwwroot;
+  }
 
   async listSites() {
     const config = await this.sites.load();

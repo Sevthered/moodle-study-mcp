@@ -34,6 +34,8 @@ export interface FakeMoodleOptions {
   policyPage?: boolean;
   /** Model a site that disables file downloads in the app (site info downloadfiles = 0). */
   noDownloads?: boolean;
+  /** Extra upcoming assignment events (to reach Moodle's 50-event limit). */
+  extraEvents?: number;
 }
 
 export interface FakeMoodle {
@@ -502,7 +504,11 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
           event(wwwroot, { id: 2, cmid: 602, course: COURSES[1]!, name: 'Quiz A', mod: 'quiz', type: 'close', at: now - 86400 * 3, overdue: true }),
           event(wwwroot, { id: 1, cmid: 503, course: COURSES[0]!, name: 'Exercise sheet 1', mod: 'assign', type: 'due', at: now + 86400 * 1.6, overdue: false }),
           courseEvent,
+          ...Array.from({ length: opts.extraEvents ?? 0 }, (_, k) =>
+            event(wwwroot, { id: 100 + k, cmid: 700 + k, course: COURSES[0]!, name: `Weekly task ${k + 1}`, mod: 'assign', type: 'due', at: now + 3600 * (k + 1), overdue: false }),
+          ),
         ]
+          .sort((a, b) => a.timesort - b.timesort)
           .filter((e) => e.timesort >= from && e.timesort <= to)
           .slice(0, limit);
         if (fn === 'core_calendar_get_action_events_by_timesort') return json(200, { events, firstid: 1, lastid: 2 });

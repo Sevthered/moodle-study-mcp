@@ -451,6 +451,24 @@ describe('token store env handling (review M1)', () => {
     expect(await envOnly({ MOODLE_TOKEN_2026_27: a }).get(site)).toBeNull();
     expect(await envOnly({ MOODLE_TOKEN_2026_27: a, MOODLE_URL_2026_27: 'not a url' }).get(site)).toBeNull();
   });
+  it('L8: a blank Claude Desktop field ("${user_config.…}" or empty) is never a token, and logs nothing', async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => (lines.push(String(chunk)), true));
+    try {
+      expect(await envOnly({ MOODLE_TOKEN: '${user_config.moodle_token}', MOODLE_URL: '${user_config.moodle_url}' }).get(site)).toBeNull();
+      expect(await envOnly({ MOODLE_TOKEN: '  ', MOODLE_URL: '' }).get(site)).toBeNull();
+      // A token pasted for this site, with the URL field left blank: refused (no URL), with a warning.
+      expect(await envOnly({ MOODLE_TOKEN: b, MOODLE_URL: '${user_config.moodle_url}' }).get(site)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(lines.join('')).not.toMatch(/user_config/);
+    expect(lines.filter((l) => l.includes('MOODLE_TOKEN'))).toHaveLength(1);
+    expect(lines.join('')).not.toContain(b);
+    // Both fields filled in: used for that site only.
+    expect(await envOnly({ MOODLE_TOKEN: b, MOODLE_URL: 'https://moodle.example.edu/2026-27' }).get(site)).toEqual({ token: b, source: 'env' });
+  });
+
   it('refuses aliases whose env variable names collide', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));
     const store = new SiteStore(path.join(dir, 'sites.json'));

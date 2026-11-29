@@ -2,14 +2,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { log } from '../log.js';
 
-/**
- * A setting from the environment. Empty, or a literal "${…}" (Claude Desktop passes the template
- * through when an optional user_config field is left blank), means unset.
- */
-export function envSetting(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const value = env[name]?.trim();
-  return value && !value.startsWith('${') ? value : undefined;
-}
+import { envSetting } from '../config/env.js';
+
+export { envSetting };
 
 export const DEFAULT_MAX_DOWNLOAD_MB = 100;
 export const MAX_DOWNLOAD_MB_RANGE = [1, 500] as const;

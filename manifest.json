@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "moodle-study-mcp",
   "display_name": "Moodle Study (read-only)",
-  "version": "0.0.13",
+  "version": "0.0.14",
   "description": "Read-only access to your courses on the Moodle™ LMS.",
   "long_description": "A local, read-only MCP server for students using the Moodle™ LMS. Sign in through your institution's normal login in a browser window; the token is stored in your OS keychain and never shown to the model. Not affiliated with Moodle Pty Ltd or any university. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.",
   "author": { "name": "Sevthered" },
@@ -15,6 +15,8 @@
       "command": "node",
       "args": ["${__dirname}/dist/index.js"],
       "env": {
+        "MOODLE_URL": "${user_config.moodle_url}",
+        "MOODLE_TOKEN": "${user_config.moodle_token}",
         "MOODLE_DOWNLOAD_DIR": "${user_config.download_dir}",
         "MOODLE_MAX_DOWNLOAD_MB": "${user_config.max_download_mb}"
       }
@@ -38,6 +40,19 @@
     { "name": "logout", "description": "Delete the stored token from this computer." }
   ],
   "user_config": {
+    "moodle_url": {
+      "type": "string",
+      "title": "Moodle site URL (only with a pasted token)",
+      "description": "Only if browser sign-in does not work for your site: the site address, e.g. https://moodle.example.edu. Leave empty otherwise.",
+      "required": false
+    },
+    "moodle_token": {
+      "type": "string",
+      "title": "Moodle token (optional)",
+      "description": "Only if browser sign-in does not work for your site: a token from Moodle's Preferences > Security keys (Moodle mobile web service). Stored by Claude Desktop in your OS keychain; never shown to Claude. Leave empty otherwise.",
+      "sensitive": true,
+      "required": false
+    },
     "download_dir": {
       "type": "directory",
       "title": "Download folder",

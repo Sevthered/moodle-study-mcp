@@ -7,7 +7,7 @@ import { DATA_NOTE, READ, guarded, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 import { registerFileTools } from './tools/files.js';
 
-export const VERSION = '0.0.13';
+export const VERSION = '0.0.14';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle: courses, course contents, deadlines, assignments, submission status and grades.
 - Start with list_sites. If no site is configured, call add_site (UAB students: preset "uab").
@@ -55,7 +55,10 @@ export function createServer(service = new Service()): McpServer {
               )
               .join('\n')
           : 'No Moodle site configured yet. Use add_site (UAB students: preset "uab").';
-        return { content: [{ type: 'text', text }] };
+        // A token pasted in the extension settings only works once its site is added.
+        const pending = await service.envSiteToAdd();
+        const hint = pending ? `\nA token for ${pending} is set in the extension settings, but that site is not added yet: call add_site with url "${pending}".` : '';
+        return { content: [{ type: 'text', text: text + hint }] };
       }),
   );
 
