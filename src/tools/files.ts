@@ -38,7 +38,7 @@ export function registerFileTools(server: McpServer, service: Service): void {
         'a ZIP lists its files. Each unit starts with a "--- page N ---" (slide, part, section) marker. Give the cmid and the file ' +
         'name exactly as get_course_item or get_submission_status listed it, and its area. The first line says which units came ' +
         'back and gives the exact call for the next ones. Units with no text are marked, never skipped; a scanned ' +
-        'or image-only PDF page, or a slide with only pictures (its largest one), comes back as an image (up to three per call) for you to read. Old Office formats (.doc, .xls, .ppt) and images cannot be read: use download_file.',
+        'or image-only PDF page, a PDF page whose text cannot be extracted, or a slide with only pictures (its largest one), comes back as an image (up to three per call) for you to read. Old Office formats (.doc, .xls, .ppt) and images cannot be read: use download_file.',
       inputSchema: z.object({
         ...fileArgs,
         pages: z
@@ -70,7 +70,9 @@ export function registerFileTools(server: McpServer, service: Service): void {
           if (!todo.length) break;
           // A failed image job must not cost the text: those pages are reported as having no
           // usable image, and no further round is tried.
-          const images = await service.pageImages(args.site, { cmid: args.cmid, file: args.file, area: args.area }, todo).catch(() => null);
+          // Pages whose text is in a font without a character map have no image to take: draw them.
+          const draw = todo.filter((n) => r.pages[n - 1]!.kind === 'extraction_gap');
+          const images = await service.pageImages(args.site, { cmid: args.cmid, file: args.file, area: args.area }, todo, draw).catch(() => null);
           for (const n of todo) status.set(n, 'none');
           for (const i of images ?? []) {
             status.set(i.page, 'jpeg' in i ? 'attached' : i.error === 'too_large' ? 'too_large' : 'none');

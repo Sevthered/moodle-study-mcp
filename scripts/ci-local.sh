@@ -20,24 +20,8 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
   | MOODLE_STUDY_CONFIG_DIR="$TMP/cfg" node "$TMP/b/dist/index.js" 2>/dev/null | head -c 2000 > "$TMP/out.json" || true
 grep -q '"serverInfo":{"name":"moodle-study-mcp"' "$TMP/out.json"
 
-step "bundle smoke (PDF text and slide pictures through the bundled worker)"
-# A file, not --input-type/-e: worker threads inherit those flags and refuse to start.
-cat > "$TMP/pdf-smoke.mjs" <<SMOKE
-const { makePdf } = await import('$PWD/test/fixtures/make-pdf.ts');
-const { extractPdf } = await import('$TMP/b/dist/files/extract.js');
-const pages = await extractPdf(new Uint8Array(makePdf([{ lines: ['Bundle smoke: matem\u00e0tiques'] }])));
-if (pages[0]?.text.trim() !== 'Bundle smoke: matem\u00e0tiques') { console.error('unexpected text'); process.exit(1); }
-const { makeDocx } = await import('$PWD/test/fixtures/make-office.ts');
-const { extract } = await import('$TMP/b/dist/files/extract.js');
-const units = await extract('docx', new Uint8Array(makeDocx()));
-if (!units[0]?.text.startsWith('# Course guide')) { console.error('unexpected docx text'); process.exit(1); }
-const { makePicturePptx } = await import('$PWD/test/fixtures/make-office.ts');
-const { extractPageImages } = await import('$TMP/b/dist/files/extract.js');
-const imgs = await extractPageImages('pptx', new Uint8Array(makePicturePptx()), [1, 2]);
-if (!imgs.every((i) => 'jpeg' in i)) { console.error('slide pictures not decoded'); process.exit(1); }
-console.log('bundled worker extracts text (PDF and Word) and slide pictures (PNG and JPEG)');
-SMOKE
-node "$TMP/pdf-smoke.mjs"
+step "bundle smoke (text, slide pictures and PDFium drawing through the bundled worker)"
+node scripts/bundle-smoke.mjs "$TMP/b" test/fixtures
 
 step "no secrets or personal data staged"
 # Tokens are 32 letters/digits, private tokens 64. Known fixture values and Moodle field names are allowed.

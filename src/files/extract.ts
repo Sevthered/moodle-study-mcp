@@ -9,8 +9,14 @@ export const IMAGE_KINDS: ReadonlySet<DocKind> = new Set<ImageKind>(['pdf', 'ppt
 
 export type { DocKind, PageImage, PageKind, RawPage } from './extract-worker.js';
 
-/** Limits for one extraction (R8 §Safety). The input size is capped before download. */
-export const EXTRACT_LIMITS = { timeoutMs: 30_000, heapMb: 512, maxChars: 2_000_000 };
+/**
+ * Limits for one extraction (R8 §Safety). The input size is capped before download. heapMb bounds
+ * the worker's JavaScript heap; growthMb bounds the whole process's growth while the worker runs,
+ * which also covers ArrayBuffers and WebAssembly memory (PDFium can grow to 2 GB).
+ */
+export const EXTRACT_LIMITS = { timeoutMs: 30_000, heapMb: 512, growthMb: 768, maxChars: 2_000_000 };
+/** How often the process's memory is checked while a worker runs. */
+const WATCH_MS = 50;
 
 export class PdfReadError extends Error {
   readonly reason: 'password' | 'invalid' | 'too_big' | 'binary' | 'timeout' | 'memory' | 'crash';
@@ -69,11 +75,11 @@ export async function extract(kind: DocKind, bytes: Uint8Array, limits: Partial<
 }
 
 /**
- * JPEGs of the largest image on the given PDF pages or PowerPoint slides. The bytes are copied, so
- * the caller keeps them.
+ * JPEGs of the largest image on the given PDF pages or PowerPoint slides; the PDF pages in `render`
+ * are drawn whole instead. The bytes are copied, so the caller keeps them.
  */
-export async function extractPageImages(kind: ImageKind, bytes: Uint8Array, pages: number[], limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<PageImage[]> {
-  const r = await EXTRACTIONS.run(() => runWorker(`${kind}-images`, kind, { bytes: bytes.slice(), maxChars: 0, imagePages: pages }, { ...EXTRACT_LIMITS, ...limits }));
+export async function extractPageImages(kind: ImageKind, bytes: Uint8Array, pages: number[], render: number[] = [], limits: Partial<typeof EXTRACT_LIMITS> = {}): Promise<PageImage[]> {
+  const r = await EXTRACTIONS.run(() => runWorker(`${kind}-images`, kind, { bytes: bytes.slice(), maxChars: 0, imagePages: pages, renderPages: render }, { ...EXTRACT_LIMITS, ...limits }));
   if (!('images' in r)) throw new PdfReadError('crash', message('crash', kind));
   return r.images;
 }
@@ -82,7 +88,7 @@ const EXTRACTIONS = new Limiter(1, 0);
 
 type Done = Extract<WorkerResult, { ok: true }>;
 
-function runWorker(job: WorkerJob, kind: DocKind, data: { bytes: Uint8Array; maxChars: number; imagePages?: number[] }, l: typeof EXTRACT_LIMITS): Promise<Done> {
+function runWorker(job: WorkerJob, kind: DocKind, data: { bytes: Uint8Array; maxChars: number; imagePages?: number[]; renderPages?: number[] }, l: typeof EXTRACT_LIMITS): Promise<Done> {
   const bytes = data.bytes;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -90,6 +96,7 @@ function runWorker(job: WorkerJob, kind: DocKind, data: { bytes: Uint8Array; max
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(watch);
       void worker.terminate();
       fn();
     };
@@ -105,6 +112,14 @@ function runWorker(job: WorkerJob, kind: DocKind, data: { bytes: Uint8Array; max
     worker.stdout.resume();
     worker.stderr.resume();
     const timer = setTimeout(() => fail('timeout'), l.timeoutMs);
+    // One extraction runs at a time, so the process's growth is this worker's.
+    const base = process.memoryUsage.rss();
+    const watch = setInterval(() => {
+      if (process.memoryUsage.rss() - base > l.growthMb * 1_048_576) {
+        log('warn', 'extraction worker stopped: memory');
+        fail('memory');
+      }
+    }, WATCH_MS);
     worker.on('message', (r: WorkerResult) => done(() => (r.ok ? resolve(r) : reject(new PdfReadError(r.reason, message(r.reason, kind))))));
     worker.on('error', (err: NodeJS.ErrnoException) => {
       // The code only (e.g. ERR_MODULE_NOT_FOUND for a broken bundle), never a path or PDF text.

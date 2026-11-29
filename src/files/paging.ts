@@ -30,7 +30,7 @@ export interface WindowRequest {
   /** Character offset inside the first page, only as a previous call gave it. */
   offset?: number;
   maxChars: number;
-  /** Image-only pages to attach as images; the window ends before one more (0 = none). */
+  /** Pages to attach as images (image-only, or text that cannot be extracted); the window ends before one more (0 = none). */
   maxImages?: number;
   /** Image pages already tried: whether each one's image is attached. Only attached ones count toward maxImages. */
   imageStatus?: Map<number, ImageStatus>;
@@ -79,7 +79,7 @@ function marker(n: number, p: ReadPage, continuedFrom: number, unit: UnitName, i
     case 'blank':
       return `--- ${id}: blank ---`;
     case 'extraction_gap':
-      return `--- ${id}: draws text that could not be extracted (font without a character map) ---`;
+      return `--- ${id}: draws text that could not be extracted (font without a character map)${image ? STATUS_TEXT[image] : ''} ---`;
     case 'not_extracted':
       return `--- ${id}: not read (the file holds more text than read_file handles) ---`;
     case 'damaged':
@@ -122,7 +122,8 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   for (let n = from; n <= to; n++) {
     const p = pages[n - 1]!;
     const tried = req.imageStatus?.get(n);
-    if (maxImages > 0 && p.kind === 'image_only') {
+    const asImage = maxImages > 0 && (p.kind === 'image_only' || p.kind === 'extraction_gap');
+    if (asImage) {
       // At most maxImages attached images per call; a page with no usable image does not count.
       // A page not tried yet is one more image to make, unless the call is full or no more will
       // be made: then the window ends before it.
@@ -134,7 +135,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
     const start = n === from ? offset : 0;
     // A page not tried yet is sized as "attached": every status is the same length, so a later
     // render with real statuses keeps at least this window.
-    const status = tried ?? (maxImages > 0 && p.kind === 'image_only' ? 'attached' : undefined);
+    const status = tried ?? (asImage ? 'attached' : undefined);
     const head = marker(n, p, start, unit, status);
     const body = p.text.slice(start);
     const size = head.length + 1 + body.length + 2;
@@ -180,7 +181,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
     return l.length > 400 ? `${l.slice(0, l.lastIndexOf(',', 400))}, \u2026 (${nums.length} ${unit.many} in all)` : l;
   };
   if (attached.length) {
-    const what = unit.one === 'page' ? 'no text layer' : 'the largest picture of each';
+    const what = unit.one === 'page' ? 'no readable text' : 'the largest picture of each';
     notes.push(`${unit.many[0]!.toUpperCase()}${unit.many.slice(1)} shown as images below (${what}): ${list(attached)}. Read them from the images.`);
   }
   if (noText.length) {

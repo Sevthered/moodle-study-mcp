@@ -12,7 +12,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 npm run build --silent
-cp -R dist manifest.json LICENSE package.json package-lock.json "$STAGE"/
+cp -R dist manifest.json LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json "$STAGE"/
 (
   cd "$STAGE"
   npm ci --omit=dev --no-audit --no-fund --ignore-scripts --silent
@@ -29,6 +29,10 @@ cp -R dist manifest.json LICENSE package.json package-lock.json "$STAGE"/
     rm "$tgz"
   done
   rm package-lock.json
+  # @hyzyla/pdfium: Node loads dist/index.esm.js + dist/pdfium.wasm. The browser, CDN, worker and
+  # CommonJS entries, the type declarations and the 7 MB base64 copy of the wasm are never loaded.
+  (cd node_modules/@hyzyla/pdfium/dist && rm -f pdfium.wasm.base64-*.js index.esm.base64.js index.esm.browser.js index.esm.cdn.js index.esm.worker.js index.cjs ./*.d.ts ./*.d.cts ./*.map && rm -rf vendor worker)
+  test -f node_modules/@hyzyla/pdfium/dist/index.esm.js && test -f node_modules/@hyzyla/pdfium/dist/pdfium.wasm
 )
 mkdir -p release
 npx -y @anthropic-ai/mcpb@2.1.2 validate "$STAGE/manifest.json"

@@ -177,3 +177,44 @@ describe('PNG reader (slide pictures)', () => {
     expect(decodePng(deep, 40e6)).toBeNull();
   });
 });
+
+describe('extraction worker memory', () => {
+  it('stops a worker whose process memory grows past the limit (PDFium memory is outside the heap limit)', async () => {
+    const { makePdf } = await import('./fixtures/make-pdf.js');
+    const { extractPageImages, PdfReadError } = await import('../src/files/extract.js');
+    // A text page that cannot be extracted (so it is drawn) with a small image carrying an 8000² soft mask.
+    const bytes = new Uint8Array(makePdf([{ gapLines: 2, image: true }], { imageSize: [100, 100], smaskSide: 8000 }));
+    const err = await extractPageImages('pdf', bytes, [1], [1], { growthMb: 16 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PdfReadError);
+    expect((err as InstanceType<typeof PdfReadError>).reason).toBe('memory');
+  });
+});
+
+describe('PDFium memory cap', () => {
+  it("lowers a module's own memory maximum in place, so growing past it fails", async () => {
+    const { capWasmMemory } = await import('../src/files/extract-worker.js');
+    // A minimal module: one memory (min 1 page, max 32768 pages = 2 GB, as PDFium's), exported as "mem".
+    const module = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 6, 1, 1, 1, 0x80, 0x80, 2, 7, 7, 1, 3, 0x6d, 0x65, 0x6d, 2, 0]);
+    const capped = capWasmMemory(module, 8192)!;
+    expect(capped).not.toBeNull();
+    expect(capped.length).toBe(module.length);
+    const { instance } = await WebAssembly.instantiate(capped);
+    const mem = instance.exports.mem as WebAssembly.Memory;
+    expect(() => mem.grow(8192)).toThrow(RangeError); // 1 + 8192 > 8192
+    expect(mem.grow(8191)).toBe(1);
+    // No maximum, or a minimum above the cap: not used (PDFium is then skipped, not run uncapped).
+    expect(capWasmMemory(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 3, 1, 0, 1]), 8192)).toBeNull();
+    expect(capWasmMemory(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 5, 7, 1, 1, 0x80, 0x80, 1, 0x80, 0x80, 2]), 8192)).toBeNull(); // min 16384
+  });
+
+  it("caps the shipped pdfium.wasm (its layout is the one the patch expects)", async () => {
+    const { readFileSync } = await import('node:fs');
+    const { capWasmMemory } = await import('../src/files/extract-worker.js');
+    const wasm = readFileSync(new URL('pdfium.wasm', import.meta.resolve('@hyzyla/pdfium')));
+    const capped = capWasmMemory(wasm, 8192)!;
+    expect(capped).not.toBeNull();
+    expect(WebAssembly.validate(capped)).toBe(true);
+    // Capping again to one page less still finds the field (it was rewritten, not dropped).
+    expect(capWasmMemory(capped, 8191)).not.toBeNull();
+  });
+});

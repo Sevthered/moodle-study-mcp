@@ -79,6 +79,10 @@ export const READINGS: Record<string, { bytes: Buffer; mimetype: string }> = {
     bytes: makePdf([{ image: 'tiny' }, { image: true }, { image: 'tiny' }, { image: 'tiny' }, { image: true }, { image: true }, { image: true }], { imageSize: [600, 400] }),
     mimetype: 'application/pdf',
   },
+  'gap.pdf': {
+    bytes: makePdf([{ lines: ['Lab marks, group B'] }, { gapLines: 12 }, { gapLines: 12, image: 'tiny' }, { lines: ['    ', '  '] }, { image: true }], { imageSize: [600, 400] }),
+    mimetype: 'application/pdf',
+  },
   'stencil.pdf': { bytes: makePdf([{ image: true }], { imageSize: [400, 300], imageMask: true }), mimetype: 'application/pdf' },
   'latex.pdf': {
     bytes: makePdf([{ lines: ['Matem\u00b4aticas aplicadas a la ingenier\u00b4ia', 'Tema 1: el espacio vectorial y su dimensi\u00b4on', 'Ejercicio: \u00bfcu\u00b4al es la soluci\u00b4on?'] }]),

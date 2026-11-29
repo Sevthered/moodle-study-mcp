@@ -65,3 +65,15 @@ jobs:
           echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
             | MOODLE_STUDY_CONFIG_DIR="$RUNNER_TEMP/cfg" timeout 20 node bundle/dist/index.js | tee out.json
           grep -q '"serverInfo":{"name":"moodle-study-mcp"' out.json
+      # The worker on Windows: text, slide pictures and PDFium drawing, from the bundle's own
+      # node_modules (the fixtures are copied next to it so their imports resolve there).
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: |
+            scripts
+            test/fixtures
+      - shell: bash
+        run: |
+          mkdir bundle/smoke && cp src/test/fixtures/make-pdf.ts src/test/fixtures/make-office.ts bundle/smoke/
+          node src/scripts/bundle-smoke.mjs bundle bundle/smoke

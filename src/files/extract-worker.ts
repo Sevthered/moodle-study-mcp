@@ -5,6 +5,7 @@
  * packages and node:, and loads office.* by URL, so the TypeScript source runs under Node's type
  * stripping in tests.
  */
+import { readFileSync } from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
 import { extractImages, getDocumentProxy, getResolvedPDFJS } from 'unpdf';
 import jpeg from 'jpeg-js';
@@ -38,6 +39,12 @@ export type WorkerResult =
 
 /** Pages with fewer non-space characters than this get a look at what they draw. */
 const SHORT = 30;
+
+/** The glyphs of a show-text operator's arguments (spacing numbers and missing glyphs left out). */
+function glyphs(args: unknown): Array<{ isSpace?: boolean }> {
+  const list = Array.isArray(args) ? args[0] : null;
+  return Array.isArray(list) ? list.filter((g): g is { isSpace?: boolean } => !!g && typeof g === 'object') : [];
+}
 
 async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
   const { OPS } = await getResolvedPDFJS();
@@ -81,9 +88,14 @@ async function run(bytes: Uint8Array, maxChars: number): Promise<WorkerResult> {
       if (chars < SHORT) {
         const ops = await page.getOperatorList();
         const hasImage = ops.fnArray.some((op) => imageOps.has(op));
-        const drawsText = ops.fnArray.some((op) => textOps.has(op));
-        if (hasImage) kind = 'image_only';
-        else if (chars === 0) kind = drawsText ? 'extraction_gap' : 'blank';
+        // A glyph that is not a space character (pdf.js marks those): a page that only draws
+        // spaces draws no text, whatever its fonts map them to.
+        const drawsText = ops.fnArray.some((op, i) => textOps.has(op) && glyphs(ops.argsArray[i]).some((g) => !g.isSpace));
+        // Text drawn but none extracted is a gap even beside an image (a logo, or a scan under an
+        // unreadable text layer): the page is then drawn whole, which shows both.
+        if (chars === 0 && drawsText) kind = 'extraction_gap';
+        else if (hasImage) kind = 'image_only';
+        else if (chars === 0) kind = 'blank';
       }
       total += text.length;
       pages.push({ text, kind, landscape: view.width > view.height * 1.2, cut });
@@ -164,29 +176,137 @@ function toJpeg(page: number, img: { data: Uint8Array; width: number; height: nu
   return { page, error: 'too_large' };
 }
 
-/** The largest image on each page as a JPEG within the size limit. */
-async function runImages(bytes: Uint8Array, pages: number[]): Promise<WorkerResult> {
-  let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
-  try {
-    pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true, stopAtErrors: false, maxImageSize: MAX_IMAGE_PIXELS });
-  } catch (err) {
-    const name = (err as Error)?.name ?? '';
-    return { ok: false, reason: name === 'PasswordException' ? 'password' : 'invalid', message: name };
+/**
+ * Each page as a JPEG within the size limit: the largest image on it, or for the pages in `render`
+ * (text in a font without a character map) the whole page drawn by PDFium.
+ */
+async function runImages(bytes: Uint8Array, pages: number[], render: Set<number>): Promise<WorkerResult> {
+  // pdf.js is opened only for pages whose image is taken from the file, and it detaches the buffer it
+  // is given: PDFium then gets its own copy, made only when a page also needs drawing.
+  const needPdfjs = pages.some((p) => !render.has(p));
+  const forPdfium = !render.size ? null : needPdfjs ? bytes.slice() : bytes;
+  let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
+  if (needPdfjs) {
+    try {
+      pdf = await getDocumentProxy(bytes, { verbosity: 0, useSystemFonts: false, disableFontFace: true, stopAtErrors: false, maxImageSize: MAX_IMAGE_PIXELS });
+    } catch (err) {
+      const name = (err as Error)?.name ?? '';
+      return { ok: false, reason: name === 'PasswordException' ? 'password' : 'invalid', message: name };
+    }
   }
   const images: PageImage[] = [];
+  let pdfium: Pdfium | null | undefined;
   for (const page of pages) {
+    if (render.has(page)) {
+      pdfium ??= await openPdfium(forPdfium!);
+      images.push(pdfium ? await renderPage(pdfium, page) : { page, error: 'no_image' });
+      continue;
+    }
     try {
-      const found = await extractImages(pdf, page);
+      const found = await extractImages(pdf!, page);
       const big = found.reduce<(typeof found)[number] | null>((m, x) => (!m || x.width * x.height > m.width * m.height ? x : m), null);
       images.push(big ? toJpeg(page, big) : { page, error: 'no_image' });
     } catch {
       images.push({ page, error: 'no_image' });
     }
     // Decoded images stay in pdf.js's per-page cache otherwise.
-    await pdf.getPage(page).then((p) => p.cleanup(), () => {});
+    await pdf!.getPage(page).then((p) => p.cleanup(), () => {});
   }
-  await pdf.loadingTask.destroy();
+  await pdf?.loadingTask.destroy();
+  if (pdfium) {
+    pdfium.doc.destroy();
+    pdfium.lib.destroy();
+  }
   return { ok: true, images };
+}
+
+type PdfiumLib = Awaited<ReturnType<typeof import('@hyzyla/pdfium').PDFiumLibrary.init>>;
+interface Pdfium {
+  lib: PdfiumLib;
+  doc: Awaited<ReturnType<PdfiumLib['loadDocument']>>;
+}
+
+/**
+ * PDFium (WebAssembly) with the document loaded, or null when it cannot be loaded or cannot open the
+ * document (the other pages' images are still made). Loaded only when a page needs drawing; the
+ * .wasm is read from the package's own folder (no fetch, no network). Its memory (up to 2 GB) is
+ * outside the heap limit: the parent stops the worker when the process grows too much (extract.ts).
+ */
+async function openPdfium(bytes: Uint8Array): Promise<Pdfium | null> {
+  let lib: PdfiumLib;
+  try {
+    const wasm = capWasmMemory(readFileSync(new URL('pdfium.wasm', import.meta.resolve('@hyzyla/pdfium'))), PDFIUM_MAX_PAGES);
+    if (!wasm) return null;
+    const { PDFiumLibrary } = await import('@hyzyla/pdfium');
+    lib = await PDFiumLibrary.init({ wasmBinary: wasm });
+  } catch {
+    return null;
+  }
+  try {
+    return { lib, doc: await lib.loadDocument(bytes) };
+  } catch {
+    lib.destroy();
+    return null;
+  }
+}
+
+/** PDFium's memory ceiling, in 64 KiB wasm pages: 512 MB instead of the module's 2 GB. */
+const PDFIUM_MAX_PAGES = 8192;
+
+/**
+ * The module with its own memory's maximum lowered to `maxPages`, rewritten in place (LEB128 padded
+ * to the old field's length, which WebAssembly allows); a grow past it then fails as an allocation
+ * failure inside the module. Null when the layout is not the expected one, so PDFium is not used.
+ */
+export function capWasmMemory(wasm: Uint8Array, maxPages: number): Uint8Array | null {
+  const out = new Uint8Array(wasm);
+  let at = 8;
+  const leb = (): number => {
+    let value = 0;
+    for (let shift = 0; shift < 35; shift += 7) {
+      const byte = out[at++]!;
+      value += (byte & 0x7f) * 2 ** shift;
+      if (!(byte & 0x80)) return value;
+    }
+    throw new Error('bad LEB128');
+  };
+  try {
+    while (at < out.length) {
+      const id = out[at++]!;
+      const size = leb();
+      const end = at + size;
+      if (id === 5) {
+        if (leb() !== 1 || out[at++] !== 1) return null; // one memory, with a maximum, 32-bit
+        if (leb() > maxPages) return null; // its minimum is already above the cap
+        const start = at;
+        if (leb() <= maxPages) return out; // already within the cap
+        const width = at - start;
+        for (let i = 0, v = maxPages; i < width; i++, v = Math.floor(v / 128)) out[start + i] = (v & 0x7f) | (i < width - 1 ? 0x80 : 0);
+        return Math.floor(maxPages / 128 ** width) === 0 ? out : null;
+      }
+      at = end;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** One page drawn by PDFium, at most IMAGE_LIMITS.edges[0] px on the long side, as a JPEG. */
+async function renderPage({ doc }: Pdfium, page: number): Promise<PageImage> {
+  let p: ReturnType<Pdfium['doc']['getPage']> | null = null;
+  try {
+    p = doc.getPage(page - 1);
+    const { originalWidth: w, originalHeight: h } = p.getOriginalSize();
+    const scale = IMAGE_LIMITS.edges[0]! / Math.max(w, h);
+    if (!Number.isFinite(scale) || scale <= 0) return { page, error: 'no_image' };
+    const img = await p.render({ scale, colorSpace: 'RGBA' });
+    return toJpeg(page, img);
+  } catch {
+    return { page, error: 'no_image' };
+  } finally {
+    p?.close();
+  }
 }
 
 /** Each slide's largest picture (PNG or JPEG) as a JPEG within the size limit. */
@@ -236,9 +356,9 @@ async function runOffice(kind: OfficeKind, bytes: Uint8Array, maxChars: number):
 }
 
 if (parentPort) {
-  const { bytes, maxChars, kind, imagePages } = workerData as { bytes: Uint8Array; maxChars: number; kind: WorkerJob; imagePages?: number[] };
+  const { bytes, maxChars, kind, imagePages, renderPages } = workerData as { bytes: Uint8Array; maxChars: number; kind: WorkerJob; imagePages?: number[]; renderPages?: number[] };
   const job =
-    kind === 'pdf-images' ? runImages(bytes, imagePages ?? []) : kind === 'pptx-images' ? runSlideImages(bytes, imagePages ?? []) : kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars);
+    kind === 'pdf-images' ? runImages(bytes, imagePages ?? [], new Set(renderPages)) : kind === 'pptx-images' ? runSlideImages(bytes, imagePages ?? []) : kind === 'pdf' ? run(bytes, maxChars) : runOffice(kind, bytes, maxChars);
   job.then(
     (result) => parentPort!.postMessage(result),
     // An unexpected exception is our bug, not a bad file: say so honestly.

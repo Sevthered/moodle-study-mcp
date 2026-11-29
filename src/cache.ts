@@ -30,6 +30,12 @@ export class TtlCache {
     for (const [key, entry] of this.entries) if (entry.expires <= now) this.entries.delete(key);
   }
 
+  /** A live entry's value, without loading one. */
+  peek<T>(key: string): Promise<T> | undefined {
+    const hit = this.entries.get(key);
+    return hit && hit.expires > this.now() ? (hit.value as Promise<T>) : undefined;
+  }
+
   clearPrefix(prefix: string): void {
     for (const key of this.entries.keys()) if (key.startsWith(prefix)) this.entries.delete(key);
   }

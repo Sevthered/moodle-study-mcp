@@ -127,7 +127,7 @@ describe('read_file', () => {
     }
     const t = blocks[0]!.text!;
     expect(t.split('\n')[0]).toMatch(/pages 1–4 of 6 .* next: read_file\(cmid=509, file="deck\.pdf", pages="5-6"\)$/);
-    expect(t).toContain('Pages shown as images below (no text layer): 2–4.');
+    expect(t).toContain('Pages shown as images below (no readable text): 2–4.');
     expect(t).toContain('--- page 2: no text layer (scanned or image-only page); its image is attached ---');
     const rest = await call('read_file', { cmid: 509, file: 'deck.pdf', pages: '5-6' });
     expect((rest.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(2);
@@ -142,7 +142,7 @@ describe('read_file', () => {
     expect((r.content as Array<{ type: string }>).filter((b) => b.type === 'image')).toHaveLength(3);
     const t = text(r);
     expect(t.split('\n')[0]).toMatch(/pages 1–6 of 7 .* next: read_file\(cmid=509, file="mixed\.pdf", pages="7"\)$/);
-    expect(t).toContain('Pages shown as images below (no text layer): 2, 5–6.');
+    expect(t).toContain('Pages shown as images below (no readable text): 2, 5–6.');
     expect(t).toContain('Pages without readable text: 1, 3–4.');
     expect(t).toContain('--- page 4: no text layer (scanned or image-only page); no usable image in it ---');
     expect(t).toContain('--- page 6: no text layer (scanned or image-only page); its image is attached ---');
@@ -161,10 +161,53 @@ describe('read_file', () => {
       const t = text(r);
       // Round 1: 1 none, 2 attached, 3 none. Round 2 (4, 5) fails: no round 3, page 6 not tried.
       expect(t.split('\n')[0]).toMatch(/pages 1–5 of 7 .* next: read_file\(cmid=509, file="mixed\.pdf", pages="6-7"\)$/);
-      expect(t).toContain('Pages shown as images below (no text layer): 2.');
+      expect(t).toContain('Pages shown as images below (no readable text): 2.');
       expect(t).toContain('--- page 5: no text layer (scanned or image-only page); no usable image in it ---');
       expect(spy).toHaveBeenCalledTimes(2);
     } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a page whose text cannot be extracted (font without a character map) is drawn whole and attached, beside a scanned page in the same job', async () => {
+    const r = await call('read_file', { cmid: 509, file: 'gap.pdf' });
+    expect(r.isError, text(r)).toBeFalsy();
+    const imgs = (r.content as Array<{ type: string; data?: string }>).filter((b) => b.type === 'image');
+    // Pages 2 and 3 drawn (page 3 also holds a tiny image: its text is what matters), page 5's own image.
+    expect(imgs).toHaveLength(3);
+    const sizes = imgs.map((i) => jpeg.decode(Buffer.from(i.data!, 'base64'))).map((d) => [d.width, d.height]);
+    expect(sizes).toEqual([[989, 1400], [989, 1400], [600, 400]]);
+    for (const i of imgs.slice(0, 2)) {
+      const { data } = jpeg.decode(Buffer.from(i.data!, 'base64'));
+      let dark = 0;
+      for (let p = 0; p < data.length; p += 4) if (data[p]! < 60) dark++;
+      // The glyph bars, drawn: some ink, mostly paper.
+      expect(dark).toBeGreaterThan(data.length / 4 / 200);
+      expect(dark).toBeLessThan(data.length / 4 / 5);
+    }
+    const t = text(r);
+    expect(t).toContain('--- page 1 ---\nLab marks, group B');
+    expect(t).toContain('--- page 2: draws text that could not be extracted (font without a character map); its image is attached ---');
+    expect(t).toContain('Pages shown as images below (no readable text): 2–3, 5.');
+    expect(t).not.toContain('Pages without readable text');
+    // Review: a page that only draws space characters is blank, not a gap (nothing to draw).
+    expect(t).toContain('--- page 4: blank ---');
+    expect(fileCalls().filter((c) => c.url.includes('gap.pdf'))).toHaveLength(1);
+  });
+
+  it('a page whose image job failed is not retried on the next call for 10 minutes (no second 30 s wait)', async () => {
+    const extract = await import('../src/files/extract.js');
+    const spy = vi.spyOn(Service.prototype as unknown as { pageImages: () => unknown }, 'pageImages');
+    const worker = vi.spyOn(extract, 'extractPageImages').mockRejectedValueOnce(new Error('timeout'));
+    try {
+      const first = await call('read_file', { cmid: 509, file: 'gap.pdf' });
+      expect(text(first)).toContain('--- page 2: draws text that could not be extracted (font without a character map); no usable image in it ---');
+      const again = await call('read_file', { cmid: 509, file: 'gap.pdf' });
+      expect(text(again)).toContain('--- page 2: draws text that could not be extracted (font without a character map); no usable image in it ---');
+      expect(worker).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      worker.mockRestore();
       spy.mockRestore();
     }
   });

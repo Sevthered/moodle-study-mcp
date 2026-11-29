@@ -8,7 +8,7 @@ import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSig
 import { downloadSettings } from './files/settings.js';
 import { envSetting } from './config/env.js';
 import { saveDownload } from './files/save.js';
-import { extract, extractPageImages, IMAGE_KINDS, type ImageKind } from './files/extract.js';
+import { extract, extractPageImages, IMAGE_KINDS, type ImageKind, type PageImage } from './files/extract.js';
 import { docKind } from './files/kinds.js';
 import { cleanPage, isGarbled, recombineAccents } from './files/pdf-text.js';
 import type { ReadPage } from './files/paging.js';
@@ -118,6 +118,8 @@ export class Service {
   private readonly readCache = new TtlCache(Date.now, 8);
   /** PDF bytes kept for page images: at most 2 files (up to 64 MB each). */
   private readonly bytesCache = new TtlCache(Date.now, 2);
+  /** Page images by file and page (≤ 180 KB each), failures included: a page that timed out is not retried for 10 minutes. */
+  private readonly imageCache = new TtlCache(Date.now, 24);
   private readonly clients = new Map<string, { token: string; client: MoodleClient }>();
   private readonly limiters = new Map<string, Limiter>();
 
@@ -602,7 +604,7 @@ export class Service {
   /**
    * The text of one listed file, unit by unit. The whole file is extracted once (in a worker) and
    * the texts are cached for 10 minutes. The bytes are kept (at most two files) only for a PDF or a
-   * PowerPoint file with image-only pages or slides, so their images can be made without a new download.
+   * PowerPoint file with pages or slides to show as images, so those can be made without a new download.
    */
   async readFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }) {
     const { site, entry, name, kind, key, client } = await this.readable(alias, ref);
@@ -612,7 +614,7 @@ export class Service {
       const bytes = await this.fileBytes(client, String(entry.fileurl));
       // The worker gets its own copy only when the bytes may be needed again for page images.
       const raw = await extract(kind, bytes, {}, IMAGE_KINDS.has(kind));
-      if (IMAGE_KINDS.has(kind) && raw.some((p) => p.kind === 'image_only')) await this.bytesCache.get(key, TTL.contents, async () => bytes);
+      if (IMAGE_KINDS.has(kind) && raw.some((p) => p.kind === 'image_only' || p.kind === 'extraction_gap')) await this.bytesCache.get(key, TTL.contents, async () => bytes);
       // PDF text needs the accent and whitespace clean-up; Office and text files keep their layout
       // (indentation in code, tabs), only normalised to NFC.
       const texts = kind === 'pdf' ? recombineAccents(raw.map((p) => p.text)).map(cleanPage) : raw.map((p) => trimLineEnds(p.text.normalize('NFC')));
@@ -624,16 +626,39 @@ export class Service {
     return { site, name, kind, pages };
   }
 
-  /** JPEGs of image-only PDF pages or PowerPoint slides (read_file attaches at most three per call). */
-  async pageImages(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, pages: number[]) {
+  /**
+   * JPEGs of image-only PDF pages or PowerPoint slides; the PDF pages in `render` are drawn whole
+   * (read_file attaches at most three per call).
+   */
+  async pageImages(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, pages: number[], render: number[] = []) {
     const { site, entry, kind, key, client } = await this.readable(alias, ref);
     if (!IMAGE_KINDS.has(kind) || !pages.length) return [];
-    const started = Date.now();
-    const bytes = await this.forgetListingIfGone(site, () => this.bytesCache.get(key, TTL.contents, () => this.fileBytes(client, String(entry.fileurl))));
-    const images = await extractPageImages(kind as ImageKind, bytes, pages);
-    const sizes = images.map((i) => ('jpeg' in i ? i.jpeg.length : 0));
-    log('info', `page images: ${sizes.filter(Boolean).length}/${pages.length}, ${sizes.reduce((a, b) => a + b, 0)} bytes in ${Date.now() - started} ms`);
-    return images;
+    const found = new Map<number, PageImage>();
+    for (const n of pages) {
+      const hit = this.imageCache.peek<PageImage>(`${key}|${n}`);
+      if (hit) found.set(n, await hit);
+    }
+    const todo = pages.filter((n) => !found.has(n));
+    const remember = (i: PageImage) => {
+      found.set(i.page, i);
+      void this.imageCache.get(`${key}|${i.page}`, TTL.contents, async () => i, true);
+    };
+    if (todo.length) {
+      const started = Date.now();
+      const bytes = await this.forgetListingIfGone(site, () => this.bytesCache.get(key, TTL.contents, () => this.fileBytes(client, String(entry.fileurl))));
+      let made: PageImage[];
+      try {
+        made = await extractPageImages(kind as ImageKind, bytes, todo, render.filter((n) => todo.includes(n)));
+      } catch (err) {
+        // A timeout or crash: these pages have no image for the next 10 minutes, not another 30 s each call.
+        for (const page of todo) remember({ page, error: 'no_image' });
+        throw err;
+      }
+      made.forEach(remember);
+      const sizes = made.map((i) => ('jpeg' in i ? i.jpeg.length : 0));
+      log('info', `page images: ${sizes.filter(Boolean).length}/${todo.length}, ${sizes.reduce((a, b) => a + b, 0)} bytes in ${Date.now() - started} ms`);
+    }
+    return pages.map((page): PageImage => found.get(page) ?? { page, error: 'no_image' });
   }
 
   /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
@@ -752,5 +777,6 @@ export class Service {
     this.cache.clearPrefix(`${site.wwwroot}|`);
     this.readCache.clearPrefix(`${site.wwwroot}|`);
     this.bytesCache.clearPrefix(`${site.wwwroot}|`);
+    this.imageCache.clearPrefix(`${site.wwwroot}|`);
   }
 }
