@@ -45,6 +45,8 @@ export interface Dataset {
   events: Raw[];
   /** pluginfile path (after webservice/pluginfile.php/) → bytes. */
   files: Map<string, BenchFile>;
+  /** assignid → the page limit its instructions set for the hand-in (a fact the answer must state). */
+  handIn: Map<number, number>;
 }
 
 const SUBJECTS = [
@@ -112,7 +114,7 @@ export function generate(shape: SiteShape, opts: { now?: number; seed?: number; 
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const rand = rng(opts.seed ?? 1);
   const pf = (path: string) => `${opts.wwwroot}/webservice/pluginfile.php/${path}`;
-  const ds: Dataset = { now, courses: [], cms: new Map(), detail: new Map(), submissions: new Map(), events: [], files: new Map() };
+  const ds: Dataset = { now, courses: [], cms: new Map(), detail: new Map(), submissions: new Map(), events: [], files: new Map(), handIn: new Map() };
   const addDetail = (fn: string, rec: Raw) => ds.detail.set(fn, [...(ds.detail.get(fn) ?? []), rec]);
   let cmid = 50_000;
   let ctx = 1_000;
@@ -187,16 +189,22 @@ export function generate(shape: SiteShape, opts: { now?: number; seed?: number; 
           const a = assignShapes.shift() ?? { intro_len: 400, intro_files: 0, due_in_days: 14 };
           const aid = instance;
           const due = a.due_in_days === null ? 0 : now + a.due_in_days * DAY + 23 * 3600 - (now % DAY);
+          // Real instructions say what to hand in; word salad sent the model hunting for them elsewhere.
+          const pagesLimit = 2 + (aid % 7);
+          ds.handIn.set(aid, pagesLimit);
+          const task = `Task: solve the ${topic} problems${a.intro_files ? ' in the attached brief' : ' below'}.`;
+          const deliver = `Hand in: one PDF with your worked solutions, at most ${pagesLimit} pages.`;
           const attachments = Array.from({ length: a.intro_files }, (_, k) => {
             const filename = `brief-${aid}${k ? `-${k}` : ''}.pdf`;
             const path = `${instance}/mod_assign/introattachment/0/${filename}`;
-            const file = fileFor(`a${aid}-${k}`, 'application/pdf', 150_000);
+            const problems = Array.from({ length: 5 }, (_, q) => `Problem ${q + 1}. ${prose(`q${aid}-${q}`, 300).join(' ')}`);
+            const file = { bytes: makePdf([{ lines: [`Assignment brief: ${name}`, task, deliver, '', ...problems] }, { lines: prose(`a${aid}-${k}`, 1500) }]), mimetype: 'application/pdf' };
             ds.files.set(path, file);
             return { filename, filepath: '/', filesize: file.bytes.length, fileurl: pf(path), mimetype: 'application/pdf', timemodified: now - 25 * DAY };
           });
           course.assignments.push({
             id: aid, cmid: cm, course: id, name, duedate: due, allowsubmissionsfromdate: due ? due - 21 * DAY : 0, cutoffdate: 0, grade: 10, teamsubmission: 0,
-            intro: text(`ai${aid}`, a.intro_len), introattachments: attachments, introfiles: [],
+            intro: `<p>${task}</p><p>${deliver}</p>${text(`ai${aid}`, Math.max(0, a.intro_len - task.length - deliver.length - 14))}`, introattachments: attachments, introfiles: [],
           });
           if (due) mod.dates = [{ label: 'Due:', timestamp: due }];
           const past = due !== 0 && due < now;

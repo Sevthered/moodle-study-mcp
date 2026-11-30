@@ -20,7 +20,8 @@ import { scenarios, type Check, type RunTrace } from './scenarios.ts';
 type Raw = Record<string, unknown>;
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const SERVER = path.join(ROOT, 'dist', 'index.js');
+/** Server entry to measure; default this checkout's build. Another commit's build re-measures a baseline on new bench data. */
+const SERVER = path.resolve(arg('server', path.join(ROOT, 'dist', 'index.js')));
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`);

@@ -70,12 +70,14 @@ export function scenarios(ds: Dataset): Scenario[] {
   const upcoming = ds.courses.flatMap((c) => c.assignments.map((a) => ({ c, a }))).filter(({ a }) => (a.duedate as number) > now).sort((x, y) => (x.a.duedate as number) - (y.a.duedate as number));
   const target = upcoming.find(({ a }) => (a.introattachments as Raw[]).length > 0) ?? upcoming[0]!;
   const brief = (target.a.introattachments as Raw[]).map((f) => String(f.filename));
+  const pagesLimit = ds.handIn.get(target.a.id as number)!;
   const s2: Scenario = {
     id: 'prepare-assignment',
     title: 'Prepare one assignment (brief + attached files)',
     prompt: `I need to start on "${label(String(target.a.name))}" in ${target.c.fullname}. Read what is asked, including any attached files, and tell me what I have to hand in and by when.`,
     check: (t) => [
       { name: 'states the deadline', ok: statesDate(t.answer, target.a.duedate as number) },
+      { name: `states the hand-in (one PDF, at most ${pagesLimit} pages)`, ok: new RegExp(`\\b${pagesLimit}\\s*(?:-\\s*)?pages?\\b`, 'i').test(t.answer) && /pdf/i.test(t.answer) },
       ...brief.map((f) => ({ name: `read attachment ${f}`, ok: t.tools.some((x) => x.name.endsWith('read_file') && String(x.input.file) === f && !x.isError) })),
     ],
   };
