@@ -24,7 +24,8 @@
     "start": "node dist/index.js",
     "pack:mcpb": "scripts/pack-mcpb.sh",
     "ci": "scripts/ci-local.sh",
-    "bench:serve": "node bench/serve.ts"
+    "bench:serve": "node bench/serve.ts",
+    "bench": "npm run build && node bench/run.ts"
   },
   "dependencies": {
     "@hyzyla/pdfium": "3.0.0",

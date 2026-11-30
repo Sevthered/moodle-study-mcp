@@ -8,6 +8,7 @@ import { Limiter } from '../src/moodle/limiter.js';
 import { MemoryTokenStore } from './fixtures/memory-token-store.js';
 import { startBenchSite, type BenchSite } from '../bench/site.ts';
 import { TOKEN } from '../bench/generate.ts';
+import { scenarios } from '../bench/scenarios.ts';
 import type { SiteShape } from '../src/shape.js';
 
 const shape = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../bench/shape-default.json'), 'utf8')) as SiteShape;
@@ -57,5 +58,16 @@ describe('bench site (generated from a shape)', () => {
     const file = (pdfModule.contents as Array<Record<string, unknown>>).find((f) => f.mimetype === 'application/pdf')!;
     const r = await service.readFile(undefined, { cmid: pdfModule.id as number, file: file.filename as string, area: 'content' });
     expect(JSON.stringify(r)).toContain('Page 1');
+  });
+
+  it('builds five scenarios with real checks: an empty run fails every one', () => {
+    const list = scenarios(site.data);
+    expect(list.map((x) => x.id)).toEqual(['due-week', 'prepare-assignment', 'grades', 'download-topic', 'study-pdf']);
+    const empty = { answer: '', tools: [], downloadDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mss-bench-empty-')) };
+    for (const sc of list) {
+      const checks = sc.check(empty);
+      expect(checks.length, sc.id).toBeGreaterThan(0);
+      expect(checks.every((c) => !c.ok), sc.id).toBe(true);
+    }
   });
 });
