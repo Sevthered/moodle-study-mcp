@@ -27,7 +27,8 @@ git), start at `wiki/hot.md`.
 - `@napi-rs/keyring` for the OS credential store. vitest for tests.
 - Ships as a `.mcpb` bundle (GitHub Releases) and an npm package (`npx moodle-study-mcp`).
   `npm-shrinkwrap.json` is the only lockfile and ships in the npm package, so `npx` installs the
-  tested tree. No lint or format tools (maintainer decision).
+  tested tree. npm installs *every* entry of a published shrinkwrap (dev ones too), so
+  `npm-publish.yml` runs `scripts/prune-shrinkwrap.mjs` before `npm publish`: never publish by hand. No lint or format tools (maintainer decision).
 
 ## Rules
 

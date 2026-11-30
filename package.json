@@ -1,6 +1,6 @@
 {
   "name": "moodle-study-mcp",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "description": "Local, read-only MCP server for the Moodle™ LMS — courses, deadlines, assignments and grades for students.",
   "keywords": [
     "mcp",

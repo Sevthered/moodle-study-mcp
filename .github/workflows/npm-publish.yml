@@ -58,6 +58,8 @@ jobs:
       # --ignore-scripts: no dependency code runs in a job that can mint an npm token (tsc needs none).
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
+      # npm installs every entry of a published shrinkwrap, dev ones too: ship only the 21 production ones.
+      - run: node scripts/prune-shrinkwrap.mjs npm-shrinkwrap.json
       - name: Publish
         env:
           PRERELEASE: ${{ github.event.release.prerelease }}

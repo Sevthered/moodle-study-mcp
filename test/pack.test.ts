@@ -43,3 +43,32 @@ describe('pack-mcpb integrity check (native keychain binaries for other platform
     expect(pack).toMatch(/verify-integrity\.sh" "\$tgz" "\$integrity" \|\| \{ echo "refusing to bundle/);
   });
 });
+
+describe('published npm-shrinkwrap.json (npm installs every entry, dev ones too)', () => {
+  const root = path.join(import.meta.dirname, '..');
+  it('prune-shrinkwrap keeps exactly the production entries and drops the rest', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-shrink-'));
+    const copy = path.join(dir, 'npm-shrinkwrap.json');
+    fs.copyFileSync(path.join(root, 'npm-shrinkwrap.json'), copy);
+    const full = JSON.parse(fs.readFileSync(copy, 'utf8'));
+    execFileSync(process.execPath, [path.join(root, 'scripts', 'prune-shrinkwrap.mjs'), copy], { stdio: 'pipe' });
+    const pruned = JSON.parse(fs.readFileSync(copy, 'utf8'));
+    const prod = Object.entries(full.packages as Record<string, { dev?: boolean }>).filter(([k, v]) => k && !v.dev);
+    expect(prod.length).toBeGreaterThan(0);
+    expect(Object.keys(pruned.packages).length - 1).toBe(prod.length);
+    for (const [k, v] of prod) expect(pruned.packages[k]).toEqual(v);
+    expect(Object.values(pruned.packages as Record<string, { dev?: boolean }>).some((v) => v.dev)).toBe(false);
+    expect(pruned.packages['']).not.toHaveProperty('devDependencies');
+    expect(pruned.packages[''].dependencies).toEqual(full.packages[''].dependencies);
+  });
+  it('npm-publish.yml prunes after the build and before npm publish', () => {
+    const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'npm-publish.yml'), 'utf8');
+    const build = wf.indexOf('npm run build');
+    const prune = wf.indexOf('node scripts/prune-shrinkwrap.mjs npm-shrinkwrap.json');
+    const publish = wf.indexOf('npm publish', prune);
+    expect(build).toBeGreaterThan(0);
+    expect(prune).toBeGreaterThan(build);
+    expect(publish).toBeGreaterThan(prune);
+  });
+});
+

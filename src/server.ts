@@ -7,7 +7,7 @@ import { DATA_NOTE, READ, guarded, lean, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 import { registerFileTools } from './tools/files.js';
 
-export const VERSION = '1.0.0-rc.1';
+export const VERSION = '1.0.0-rc.2';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle.
 - Omit site to use the default site. Call list_sites only to switch site, or when a call says no site is configured (then add_site with the address the student opens their Moodle at).

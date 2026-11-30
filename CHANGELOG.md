@@ -4,6 +4,13 @@ This file gives the changes that students and contributors can see. The format f
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.0-rc.2] - 2026-12-01
+
+### Fixed
+
+- The npm package installed the development tools of this project too (about 1 GB). This version installs
+  only the 21 packages that the tool uses.
+
 ## [1.0.0-rc.1] - 2026-12-01
 
 The first release candidate of the first public release (1.0.0).
