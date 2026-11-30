@@ -243,7 +243,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Grades',
       description:
-        "The student's own grades. Without course: each course's total (past courses too). With course: every grade item with range, weight and feedback.",
+        "The student's own grades. Without course: every course's total in one call, enough for how the student is doing overall. With course: that course's grade items with range, weight and feedback; only when the student asks about one course or its items.",
       inputSchema: lean(z.object({ site: siteArg, course: course('Course id or part of its name; omit for all courses.').optional(), refresh: refreshArg })),
       annotations: READ,
     },
