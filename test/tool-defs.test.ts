@@ -40,10 +40,27 @@ describe('tool definitions (re-read on every model request, D18)', () => {
       ['get_course_item', { cmid: 0 }],
       ['get_course_item', { cmid: Number.MAX_SAFE_INTEGER + 2 }],
       ['read_file', { cmid: 5, file: '' }],
+      ['get_course_contents', { course: 0 }],
+      ['get_course_contents', { course: '' }],
+      ['get_course_contents', { course: 'x' }],
+      ['download_file', { files: [] }],
+      ['download_file', { files: [{ cmid: 0, file: 'a.pdf' }] }],
     ] as const) {
       const r = await client.callTool({ name, arguments: args });
       expect(r.isError, name).toBe(true);
       expect(text(r), name).not.toMatch(/No Moodle site configured/);
     }
+  });
+});
+
+describe('lean() keeps argument names that look like schema keywords (review #7)', async () => {
+  const z = await import('zod');
+  const { lean } = await import('../src/tools/common.js');
+  it('drops maxLength as a constraint but keeps a property called maxLength', () => {
+    const schema = lean(z.object({ maxLength: z.number().int().max(5).describe('n'), name: z.string().max(10) }));
+    const json = schema['~standard'].jsonSchema.input({ target: 'draft-2020-12' }) as { properties: Record<string, Record<string, unknown>> };
+    expect(Object.keys(json.properties)).toEqual(['maxLength', 'name']);
+    expect(json.properties.name).not.toHaveProperty('maxLength');
+    expect(json.properties.maxLength!.maximum).toBe(5);
   });
 });

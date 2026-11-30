@@ -22,6 +22,7 @@ type Result = { content?: Array<{ type: string; text?: string }>; isError?: bool
 let moodle: FakeMoodle;
 let client: Client;
 let downloads: string;
+let service: Service;
 const saved = { dir: process.env.MOODLE_DOWNLOAD_DIR, max: process.env.MOODLE_MAX_DOWNLOAD_MB };
 
 const call = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args }) as Promise<Result>;
@@ -47,7 +48,7 @@ beforeEach(async () => {
   fs.mkdirSync(downloads);
   process.env.MOODLE_DOWNLOAD_DIR = downloads;
   delete process.env.MOODLE_MAX_DOWNLOAD_MB;
-  const service = new Service({
+  service = new Service({
     sites: new SiteStore(path.join(dir, 'sites.json')),
     tokens: new MemoryTokenStore(),
     limiterFactory: () => new Limiter(2, 0),
@@ -198,6 +199,28 @@ describe('download_file', () => {
     const secret = await call('download_file', { files: [{ cmid: 507, file: 'CON.txt' }, { cmid: 507, file: '0123456789abcdef0123456789abcdef' }] });
     expect(secret.isError).toBe(true);
     expect(text(secret)).toMatch(/looks like a Moodle token/);
+  });
+
+  it('per-call cap: a listed size over what the call may still save is refused before any file request (review #2)', async () => {
+    const before = moodle.calls.length;
+    await expect(service.downloadFile(undefined, { cmid: 502, file: 'syllabus.pdf', area: 'content' }, undefined, 100_000)).rejects.toThrow(/more than this call may still save/);
+    expect(moodle.calls.slice(before).some((c) => c.fn === 'pluginfile')).toBe(false);
+    const ok2 = await service.downloadFile(undefined, { cmid: 502, file: 'syllabus.pdf', area: 'content' }, undefined, 204_800);
+    expect(ok2.bytes).toBe(204800);
+  });
+
+  it('a cancelled multi-file call stops before the next file (review #3)', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const before = moodle.calls.length;
+    await expect(service.downloadFile(undefined, { cmid: 507, file: 'CON.txt', area: 'content' }, controller.signal)).rejects.toThrow();
+    // The tool loop checks the signal first; here the service still refuses to fetch with an aborted signal.
+    expect(moodle.calls.slice(before).filter((c) => c.fn === 'pluginfile')).toHaveLength(0);
+  });
+
+  it('a module listed but closed to the student says so, not "No file named" (review #4)', async () => {
+    await ok('get_course_contents', { course: 101, include_files: true });
+    await fails('download_file', { files: [{ cmid: 504, file: 'quiz.pdf' }] }, /not available to this account.*listed but not open/);
   });
 
   it('sanitises reserved names (CON.txt → _CON.txt)', async () => {

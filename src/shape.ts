@@ -52,8 +52,16 @@ const DAY = 86_400;
 const arr = (v: unknown): Raw[] => (Array.isArray(v) ? (v as Raw[]) : []);
 const len = (v: unknown): number => (typeof v === 'string' ? v.length : 0);
 const days = (ts: unknown, now: number): number | null => (typeof ts === 'number' && ts > 0 ? Math.round((ts - now) / DAY) : null);
-/** Module types are Moodle plugin names; anything odd (a site's own plugin) is kept generic. */
-const modType = (v: unknown): string => (typeof v === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(v) ? v : 'other');
+/**
+ * Moodle core activity types (4.5) and content entry types pass; a site's own plugins (which can
+ * point at the institution) become "other".
+ */
+const CORE_TYPES = new Set([
+  'assign', 'bigbluebuttonbn', 'book', 'chat', 'choice', 'data', 'feedback', 'folder', 'forum', 'glossary', 'h5pactivity', 'imscp',
+  'label', 'lesson', 'lti', 'page', 'qbank', 'quiz', 'resource', 'scorm', 'subsection', 'survey', 'url', 'wiki', 'workshop',
+  'file', 'content',
+]);
+const modType = (v: unknown): string => (typeof v === 'string' && CORE_TYPES.has(v) ? v : 'other');
 const mime = (v: unknown): string | null => (typeof v === 'string' && /^[a-z]+\/[a-z0-9.+-]{1,80}$/i.test(v) ? v.toLowerCase() : null);
 
 export async function measureShape(read: ShapeReader, courses: Raw[], userid: number, release: string, now = Math.floor(Date.now() / 1000)): Promise<SiteShape> {

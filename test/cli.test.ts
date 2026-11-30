@@ -124,5 +124,11 @@ describe('CLI smoke --shape', () => {
       expect(printed).not.toContain(s);
     }
     expect(printed).not.toMatch(/"[a-z_]*name"\s*:\s*"/);
+    // Only Moodle core module types: a site's own plugins would point at the institution.
+    const core = /^(assign|bigbluebuttonbn|book|chat|choice|data|feedback|folder|forum|glossary|h5pactivity|imscp|label|lesson|lti|page|qbank|quiz|resource|scorm|subsection|survey|url|wiki|workshop|file|content|other)$/;
+    for (const m of modules as Array<{ mod: string; files: Array<{ type: string }> }>) {
+      expect(m.mod).toMatch(core);
+      for (const f of m.files) expect(f.type).toMatch(core);
+    }
   });
 });

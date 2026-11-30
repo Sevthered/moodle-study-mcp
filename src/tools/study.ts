@@ -8,7 +8,7 @@ import { DATA_NOTE, READ, guarded, lean, refreshArg, result, siteArg } from './c
 
 const id = (what: string) => z.number().int().positive().describe(what);
 /** A course id or part of its name (D20): the service resolves it, so no list_courses call is needed first. */
-const course = (what: string) => z.union([z.number().int().positive(), z.string().trim().min(2).max(100)]).describe(what);
+const course = (what: string) => z.union([z.number().int().positive(), z.string().trim().min(2).max(100)]).describe(`${what} A name of digits only is read as an id.`);
 
 // ---- text rendering --------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         'With section: that section in full, with descriptions. include_files adds the files of resources and folders.',
       inputSchema: lean(z.object({
         site: siteArg,
-        course: course('Course id, or part of its name.'),
+        course: course('Course id, or part of its name (2+ characters).'),
         section: z.number().int().min(0).max(1000).optional().describe('Section number from the outline (0 = general).'),
         include_files: z.boolean().default(false),
         refresh: refreshArg,
@@ -72,7 +72,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('get_course_contents', args, async () => {
-        const r = await service.courseContents(args.site, await service.resolveCourse(args.site, args.course), { section: args.section, includeFiles: args.include_files, refresh: args.refresh });
+        const r = await service.courseContents(args.site, await service.resolveCourse(args.site, args.course, args.refresh), { section: args.section, includeFiles: args.include_files, refresh: args.refresh });
         const items = r.sections.reduce((n, s) => n + s.items.length, 0);
         const head =
           args.section === undefined
@@ -151,7 +151,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('get_upcoming_deadlines', args, async () => {
-        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course);
+        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course, args.refresh);
         const r = await service.deadlines(args.site, { days: args.days, courseId, includeOverdue: args.include_overdue, refresh: args.refresh });
         const now = Date.now();
         const deadlines = r.deadlines.map(({ due_ts, ...d }) => ({ ...d, due: isoLocal(due_ts), relative: relative(due_ts, now) }));
@@ -180,7 +180,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('list_assignments', args, async () => {
-        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course);
+        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course, args.refresh);
         const r = await service.assignments(args.site, courseId, args.refresh);
         const now = Date.now();
         const assignments = r.assignments.map(({ due_ts: _due, ...a }) => a);
@@ -249,7 +249,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('get_grades', args, async () => {
-        const r = await service.grades(args.site, args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course), args.refresh);
+        const r = await service.grades(args.site, args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course, args.refresh), args.refresh);
         const lines: string[] = [];
         if (r.courses) {
           lines.push(`Course totals on ${r.site.alias} (${r.courses.length} course(s)).`, DATA_NOTE);

@@ -359,19 +359,19 @@ export class Service {
    * all the student's courses; one match (or one exact name) wins, otherwise the error lists the
    * candidates so the next call can pick one.
    */
-  async resolveCourse(alias: string | undefined, course: number | string): Promise<number> {
+  async resolveCourse(alias: string | undefined, course: number | string, refresh = false): Promise<number> {
     if (typeof course === 'number') return course;
     const q = course.trim();
     if (/^\d+$/.test(q)) return Number(q);
     const site = await this.sites.resolve(alias);
     const fold = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
     const words = fold(q).split(' ').filter(Boolean);
-    const courses = [...(await this.courseIndex(site)).values()];
+    const courses = [...(await this.courseIndex(site, refresh)).values()];
     const exact = courses.filter((c) => fold(c.fullname) === fold(q) || fold(c.shortname) === fold(q));
     if (exact.length === 1) return exact[0]!.id;
     const hits = courses.filter((c) => words.every((w) => fold(`${c.fullname} ${c.shortname}`).includes(w)));
     if (hits.length === 1) return hits[0]!.id;
-    const list = (cs: typeof courses) => cs.slice(0, 10).map((c) => `[${c.id}] ${c.fullname}`).join('; ');
+    const list = (cs: typeof courses) => cs.slice(0, 10).map((c) => `[${c.id}] ${c.fullname} (${c.shortname})`).join('; ');
     if (hits.length > 1) throw new ReasonError('ambiguous-course', `Several courses match "${q}": ${list(hits)}. Give the course id.`);
     throw new ReasonError('unknown-course', `No course matches "${q}". The student's courses: ${list(courses)}${courses.length > 10 ? '; …' : ''}.`);
   }
@@ -565,6 +565,8 @@ export class Service {
       mod ??= modules(
         await this.read<Array<Record<string, unknown>>>(site, TTL.contents, 'core_course_get_contents', { courseid: courseId, options: [{ name: 'cmid', value: ref.cmid }] }, refresh),
       ).find((m) => Number(m.id) === ref.cmid);
+      // Listed but closed to the student (hidden, or locked by a restriction): say so, as the module lookup did.
+      if (mod && mod.uservisible === false) throw this.unavailable(site, ref.cmid, 'it is listed but not open to this account.');
       entries = Array.isArray(mod?.contents) ? (mod.contents as Array<Record<string, unknown>>) : [];
     } else if (ref.area === 'intro') {
       if (modname === 'assign') {
@@ -716,7 +718,11 @@ export class Service {
   }
 
   /** Saves one listed file to the download folder. Never overwrites; returns where it went. */
-  async downloadFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, signal?: AbortSignal) {
+  /**
+   * `callBudget`: bytes this download_file call may still save (D23's per-call cap). A listed size
+   * over it is refused before any request; an unlisted file is stopped at it.
+   */
+  async downloadFile(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, signal?: AbortSignal, callBudget = Infinity) {
     const settings = downloadSettings();
     const { site, courseId, entry } = await this.fileRef(alias, ref);
     await this.downloadable(site, entry);
@@ -724,6 +730,9 @@ export class Service {
     const limitMb = Math.round(settings.maxBytes / 1_048_576);
     if (size !== null && size > settings.maxBytes) {
       throw new ReasonError('over-download-limit', `The file is ${(size / 1_048_576).toFixed(1)} MB, over the ${limitMb} MB limit (change it in the extension settings). Nothing was saved.`);
+    }
+    if (size !== null && size > callBudget) {
+      throw new ReasonError('over-call-limit', `The file is ${(size / 1_048_576).toFixed(1)} MB, more than this call may still save. Nothing was saved; ask for it in another call.`);
     }
     const modified = typeof entry.timemodified === 'number' && entry.timemodified > 0 ? entry.timemodified : null;
     const course = (await this.courseIndex(site)).get(courseId)?.shortname || `course-${courseId}`;
@@ -738,7 +747,7 @@ export class Service {
         size,
         modified,
         origin: new URL(site.wwwroot).origin,
-        fetch: (write) => client.download(String(entry.fileurl), { maxBytes: settings.maxBytes, write, signal }),
+        fetch: (write) => client.download(String(entry.fileurl), { maxBytes: Math.min(settings.maxBytes, callBudget), write, signal }),
       });
       // Sizes and timings only: never the path, the URL or the token.
       log('info', `download: ${saved.already ? 'already present' : `${saved.bytes} bytes in ${Date.now() - started} ms`}`);
@@ -822,11 +831,16 @@ export class Service {
       return cm;
     } catch (err) {
       if (!(err instanceof MoodleError)) throw err;
-      throw new ReasonError('item-unavailable', 
-        `Item ${cmid} is not available to this account on ${site.alias}: it may not exist, be hidden, or still be locked by a ` +
-          `restriction (shown as "not available yet" in get_course_contents). Moodle said: ${err.message}`,
-      );
+      throw this.unavailable(site, cmid, `Moodle said: ${err.message}`);
     }
+  }
+
+  private unavailable(site: Site, cmid: number, why: string): ReasonError {
+    return new ReasonError(
+      'item-unavailable',
+      `Item ${cmid} is not available to this account on ${site.alias}: it may not exist, be hidden, or still be locked by a ` +
+        `restriction (shown as "not available yet" in get_course_contents). ${why}`,
+    );
   }
 
   /** course id → full name, over every enrolment (past ones too: grades outlive the course). */
@@ -834,8 +848,8 @@ export class Service {
     return new Map([...(await this.courseIndex(site))].map(([id, c]) => [id, c.fullname]));
   }
 
-  private async courseIndex(site: Site): Promise<Map<number, Course>> {
-    const { courses } = await this.listCourses(site.alias, 'all');
+  private async courseIndex(site: Site, refresh = false): Promise<Map<number, Course>> {
+    const { courses } = await this.listCourses(site.alias, 'all', undefined, refresh);
     return new Map(courses.map((c) => [c.id, c]));
   }
 
@@ -861,5 +875,6 @@ export class Service {
     this.readCache.clearPrefix(`${site.wwwroot}|`);
     this.bytesCache.clearPrefix(`${site.wwwroot}|`);
     this.imageCache.clearPrefix(`${site.wwwroot}|`);
+    for (const key of this.cmIndex.keys()) if (key.startsWith(`${site.wwwroot}|`)) this.cmIndex.delete(key);
   }
 }

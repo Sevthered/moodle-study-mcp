@@ -11,16 +11,21 @@ export const refreshArg = z.boolean().default(false).describe('Skip the cache.')
 type Json = Record<string, unknown>;
 
 /** Drops what costs tokens on every model request but tells the model nothing. */
-function slim(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(slim);
+function slim(node: unknown, isProperties = false): unknown {
+  if (Array.isArray(node)) return node.map((n) => slim(n));
   if (!node || typeof node !== 'object') return node;
   const out: Json = {};
   for (const [k, v] of Object.entries(node as Json)) {
+    // Inside `properties` the keys are argument names: keep every one (an argument may be called maxLength).
+    if (isProperties) {
+      out[k] = slim(v);
+      continue;
+    }
     if (k === '$schema') continue;
     if ((k === 'maximum' && v === Number.MAX_SAFE_INTEGER) || (k === 'additionalProperties' && v === false)) continue;
     // Length caps and the positive-id bound guard input; zod enforces them, the model needs no reminder.
     if (k === 'maxLength' || k === 'minLength' || (k === 'exclusiveMinimum' && v === 0)) continue;
-    out[k] = slim(v);
+    out[k] = slim(v, k === 'properties');
   }
   return out;
 }

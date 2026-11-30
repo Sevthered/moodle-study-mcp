@@ -117,10 +117,10 @@ describe('study tools', () => {
     await ok('get_upcoming_deadlines', { course: 'hidden' }); // courses hidden on the Dashboard count too
     const several = await call('get_course_contents', { course: 'in' });
     expect(several.isError).toBe(true);
-    expect(text(several)).toMatch(/Several courses match "in": \[101\] Linear Algebra; \[102\] Programming II/);
+    expect(text(several)).toMatch(/Several courses match "in": \[101\] Linear Algebra \(ALG-1\); \[102\] Programming II.* \(PRG-2\)/);
     const none = await call('get_grades', { course: 'Chemistry' });
     expect(none.isError).toBe(true);
-    expect(text(none)).toMatch(/No course matches "Chemistry"\. The student's courses: \[101\] Linear Algebra/);
+    expect(text(none)).toMatch(/No course matches "Chemistry"\. The student's courses: \[101\] Linear Algebra \(ALG-1\)/);
   });
 
   it('get_course_item: per-type detail (assignment, page, forum, url) and a steer for locked items', async () => {
