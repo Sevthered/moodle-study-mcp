@@ -19,11 +19,12 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p bench/tsconfig.json",
     "test": "vitest run",
     "start": "node dist/index.js",
     "pack:mcpb": "scripts/pack-mcpb.sh",
-    "ci": "scripts/ci-local.sh"
+    "ci": "scripts/ci-local.sh",
+    "bench:serve": "node bench/serve.ts"
   },
   "dependencies": {
     "@hyzyla/pdfium": "3.0.0",
