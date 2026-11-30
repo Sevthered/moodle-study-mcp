@@ -107,7 +107,9 @@ describe('file listings', () => {
 describe('download_file', () => {
   it('saves into <dir>/<course>/<sub-path>, byte for byte, with Moodle\'s mtime; POST with the token in the body only', async () => {
     const r = await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
-    const target = path.join(fs.realpathSync(downloads), 'ALG-1', 'week1', 'lab.pdf');
+    // The native resolver, as save.ts uses (fs.promises.realpath): it expands Windows 8.3 short names
+    // such as RUNNER~1 on GitHub's runners, which fs.realpathSync keeps.
+    const target = path.join(fs.realpathSync.native(downloads), 'ALG-1', 'week1', 'lab.pdf');
     expect(text(r)).toContain(target);
     expect(text(r)).toContain('drag it into the chat');
     expect('structuredContent' in r).toBe(false);
