@@ -347,7 +347,8 @@ describe('sites and presets', () => {
     expect((await store.resolve()).alias).toBe('a');
     await store.remove('a');
     expect((await store.resolve()).alias).toBe('b');
-    expect(fs.statSync(path.join(dir, 'sites.json')).mode & 0o777).toBe(process.platform === 'win32' ? expect.any(Number) : 0o600);
+    // Windows has no POSIX permission bits (Node reports 0o666); the file lives in the user's profile.
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'sites.json')).mode & 0o777).toBe(0o600);
   });
   it('moves the default when the default site is re-added under a new alias (M2)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-'));

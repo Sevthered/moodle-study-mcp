@@ -185,7 +185,6 @@ async function saveInto(req: SaveRequest, dir: string, name: string): Promise<Sa
     throw err;
   }
   await fh.close();
-  if (req.modified !== null) await fs.utimes(part, req.modified, req.modified).catch(() => {});
 
   // ---- publish without overwriting -----------------------------------------------------------
   let final: string | null = null;
@@ -207,7 +206,6 @@ async function saveInto(req: SaveRequest, dir: string, name: string): Promise<Sa
           if ((copyErr as NodeJS.ErrnoException).code === 'EEXIST') continue;
           throw copyErr;
         }
-        if (req.modified !== null) await fs.utimes(candidate, req.modified, req.modified).catch(() => {});
         final = candidate;
       }
     }
@@ -216,6 +214,8 @@ async function saveInto(req: SaveRequest, dir: string, name: string): Promise<Sa
   }
   if (final === null) throw new ReasonError('name-collisions', 'Too many files with that name in the download folder; nothing was saved.');
   await markFromInternet(final, req.origin);
+  // Last: on Windows, writing the Zone.Identifier stream above sets the file's modified time to now.
+  if (req.modified !== null) await fs.utimes(final, req.modified, req.modified).catch(() => {});
   return { path: final, bytes, already: false };
 }
 

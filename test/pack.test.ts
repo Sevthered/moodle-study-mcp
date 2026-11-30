@@ -22,11 +22,14 @@ describe('pack-mcpb integrity check (native keychain binaries for other platform
   fs.writeFileSync(file, 'pretend tarball');
   const good = `sha512-${crypto.createHash('sha512').update('pretend tarball').digest('base64')}`;
 
-  it('accepts a tarball whose SHA-512 matches the lockfile', () => {
+  // The shell script runs only inside pack-mcpb.sh, which builds the bundle on Linux or macOS.
+  const sh = it.skipIf(process.platform === 'win32');
+
+  sh('accepts a tarball whose SHA-512 matches the lockfile', () => {
     expect(run(file, good).code).toBe(0);
   });
 
-  it('refuses a tampered tarball or a wrong lockfile entry', () => {
+  sh('refuses a tampered tarball or a wrong lockfile entry', () => {
     fs.writeFileSync(path.join(dir, 'tampered.tgz'), 'pretend tarball!');
     const r = run(path.join(dir, 'tampered.tgz'), good);
     expect(r.code).toBe(1);
