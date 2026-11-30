@@ -4,9 +4,9 @@ This file gives the changes that students and contributors can see. The format f
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0-rc.1] - 2026-12-01
 
-The first public release (1.0.0).
+The first release candidate of the first public release (1.0.0).
 
 ### Added
 
