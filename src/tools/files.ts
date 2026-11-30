@@ -34,7 +34,7 @@ export function registerFileTools(server: McpServer, service: Service): void {
       title: 'Read a course file',
       description:
         'Text of one course file a window at a time: PDF pages, slides with notes, Excel sheets as tables, Word/text/code sections; a ZIP lists its files. ' +
-        'The first line names the units returned and the exact call for the rest. Pages or slides that are only pictures come back as images. ' +
+        'The first line names the units returned and the exact calls for the rest, to make in one turn. Pages or slides that are only pictures come back as images. ' +
         'Files are listed (with cmid and area) by get_course_item, get_course_contents with include_files, and get_submission_status. Old Office formats and images: download_file.',
       inputSchema: lean(z.object({
         ...fileArgs,

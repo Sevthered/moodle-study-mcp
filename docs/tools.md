@@ -60,8 +60,9 @@ Returns the text of one file, a window at a time, so long files don't flood the 
 | ZIP | The list of files inside. |
 
 - **Arguments:** `cmid`, `file` (exactly as listed), `area`, then `pages` (like `"5"` or `"5-12"`),
-  `offset` and `max_chars` (2,000–40,000, default 30,000) to page through it. Every reply starts
-  with a line that says which pages came back and gives the exact call for the next ones.
+  `offset` and `max_chars` (2,000–80,000, default 40,000) to page through it. Every reply starts
+  with a line that says which pages came back and gives the exact calls for the rest, sized so the
+  assistant can ask for all of them at once.
 - **Every page is accounted for.** Pages without text are marked (blank, scanned, unreadable,
   damaged), never skipped silently.
 - **Images:** up to three per call, each a JPEG of at most 180 KB. Pages whose image turns out

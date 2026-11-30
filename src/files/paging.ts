@@ -16,7 +16,12 @@ export interface ReadPage {
   label?: string;
 }
 
-export const READ_CHARS = { default: 30_000, max: 40_000, min: 2_000 } as const;
+/**
+ * Characters per read_file window. The default stays inline in every client measured (Claude Code
+ * turned a 60k-character result into a file the model could not read; 40k was inline); the max
+ * stays under Claude Desktop's inline limit (90k–120k characters, S0). See D21.
+ */
+export const READ_CHARS = { default: 40_000, max: 80_000, min: 2_000 } as const;
 
 /** What one unit of a document is called: PDF pages, slides, spreadsheet parts, text sections. */
 export interface UnitName {
@@ -105,6 +110,25 @@ export function ranges(nums: number[]): string {
   return out.join(', ');
 }
 
+/** Most next calls the header lists; beyond them the last one covers the rest. */
+const MAX_NEXT = 6;
+
+/**
+ * The rest of the requested range as calls sized like this window (by its characters per page), so
+ * the model can ask for all of them in one turn instead of one window per model request (D21).
+ * An estimate: a call whose pages turn out longer simply ends with its own next call.
+ */
+function nextCalls(start: number, to: number, perPage: number, budget: number, next: NextCall): string {
+  const step = Math.max(1, Math.floor((budget * 0.9) / perPage));
+  const calls: string[] = [];
+  for (let a = start; a <= to; a += step) {
+    const b = calls.length === MAX_NEXT - 1 ? to : Math.min(to, a + step - 1);
+    calls.push(next({ pages: a === b ? `${a}` : `${a}-${b}` }));
+    if (b === to) break;
+  }
+  return calls.length === 1 ? `next: ${calls[0]}` : `next, all in one turn: ${calls.join(' ; ')}`;
+}
+
 export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest, next: NextCall, dataNote: string, unit: UnitName = PAGE): Window {
   const total = pages.length;
   if (total === 0) return { text: `File "${name}" has no text.`, imagePages: [] };
@@ -171,7 +195,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
 
   let nextText: string;
   if (cut) nextText = `next: ${next({ pages: cut.page === to ? `${cut.page}` : `${cut.page}-${to}`, offset: cut.offset })}`;
-  else if (last < to) nextText = `next: ${next({ pages: last + 1 === to ? `${to}` : `${last + 1}-${to}` })}`;
+  else if (last < to) nextText = nextCalls(last + 1, to, Math.max(1, used) / (last - from + 1), budget, next);
   else if (to < total) nextText = `end of the requested ${unit.many} (the file continues to ${unit.one} ${total})`;
   else nextText = 'end of file';
 
