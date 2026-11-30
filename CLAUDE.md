@@ -25,6 +25,8 @@ git), start at `wiki/hot.md`.
   redirects inside the login chain).
 - `@napi-rs/keyring` for the OS credential store. vitest for tests.
 - Ships as a `.mcpb` bundle (GitHub Releases) and an npm package (`npx moodle-study-mcp`).
+  `npm-shrinkwrap.json` is the only lockfile and ships in the npm package, so `npx` installs the
+  tested tree. No lint or format tools (maintainer decision).
 
 ## Rules
 
@@ -41,8 +43,8 @@ git), start at `wiki/hot.md`.
   `MOODLE_TOKEN` + `MOODLE_URL`; a token is used only for the site its URL variable names), then the
   OS keychain. One item per site. No plaintext-file fallback. Windows: the keyring library cannot choose the
   credential's persistence, so it may roam with a roaming profile — accepted for v1, documented.
-- **REST calls by POST, token in the body.** The token goes in a URL only when downloading from
-  `webservice/pluginfile.php`.
+- **REST calls and file downloads by POST, token in the body.** The token never goes in a URL.
+  Tool output also passes a narrow safety net (`redactOutput`) that masks token-shaped URLs.
 - **Be gentle with the server.** In-memory cache only (site info + courses 30 min, contents +
   assignments 10 min, deadlines + grades 5 min), ≤ 2 concurrent requests per site, ~1 req/s,
   backoff with jitter on 429/5xx (max 3 tries, honour `Retry-After`). On `invalidtoken` /
@@ -67,6 +69,10 @@ git), start at `wiki/hot.md`.
   Method 3 is also an MCP tool (`login`); 1 and 2 are CLI-only. The UAB preset offers 2 and 3 (its
   Security keys page is hidden). Sites with `typeoflogin = 1` get 1 and 3, not 2: their `launch.php`
   only works as the first page after a login, which only the automated browser can arrange. Excluded: `login/token.php` with a password; an OS URL handler.
+  The first browser sign-in to a site added by URL shows a local site check page ("Your AI
+  assistant wants you to sign in to <host>"): text from a course can make the model add a look-alike
+  site, and only the student can click that page. Presets and sites with a stored token skip it.
+  Never make an MCP-only path that opens a browser for an unconfirmed host.
 - **v1.0 tools:** `list_sites`, `list_courses`, `get_course_contents`, `get_course_item`,
   `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, `get_grades`, plus `login`,
   `auth_status`, `logout`, `add_site`, `remove_site`.

@@ -1,116 +1,140 @@
 # moodle-study-mcp
 
-A local, **read-only** [MCP](https://modelcontextprotocol.io) server for students using the
-**Moodle™ LMS**. It lets an AI assistant such as Claude read your courses, deadlines, assignments,
-submissions and grades from your institution's Moodle, and read or download course files.
+moodle-study-mcp is a local [MCP](https://modelcontextprotocol.io) server for students who use the
+**Moodle™ LMS**. It lets an AI assistant, for example Claude, read your Moodle site. The assistant
+can read your courses, deadlines, assignments, submissions, and grades. It can also read course
+files and download them to your computer.
 
-> **Status: beta (0.x), not released yet.** Until the first release is on GitHub and npm, build it
-> from source (see [Development](#development)). Tested on macOS; Windows support is being verified;
-> Linux is not supported yet.
+> **Beta version (0.x).** There is no release at this time. Until the first release is on GitHub
+> and npm, build the server from the source code. Refer to [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **Read-only.** The server refuses every Moodle function that is not on a fixed list of read-only
-  functions (an "allow-list"). It cannot submit, post, edit or delete anything in Moodle.
-- **Your password never touches it.** You sign in on your institution's normal login page in a
-  browser window. The resulting token is stored in your operating system's keychain and is never
-  shown to the AI.
-- **Local.** It runs on your computer. No server in between, no account, no telemetry.
-- **Any Moodle.** It works with any Moodle site that has the Moodle mobile web service turned on.
-  Most do, because the official Moodle app needs it.
+You can use moodle-study-mcp on macOS and Windows. We tested it on a Windows 11 computer with
+Node.js 22, 24, and 26. You cannot use it on Linux at this time.
 
-## What you can ask
+- **Read-only.** The server has a specified list of Moodle functions that only read data
+  (an allow-list). It does not use a function that is not on this list. Thus, it cannot send your
+  assignments, write forum posts, or change or delete data in Moodle.
+- **The server does not see your password.** You sign in on the usual sign-in page of your
+  university or school, in a browser window. The server keeps the token from Moodle in the
+  credential store of your computer (macOS Keychain or Windows Credential Manager). The
+  assistant does not see the token.
+- **Local.** The server operates on your computer. It sends data only to your Moodle site and to
+  your assistant. It has no account and no telemetry.
+- **All Moodle sites.** You can use it with all Moodle sites that have the Moodle mobile web service
+  on. Most sites have this service on, because the Moodle app uses it.
 
-- *"What do I have due this week?"*
-- *"Summarise the instructions for the lab 3 assignment and tell me what I've handed in."*
-- *"How am I doing in Linear Algebra? Show every grade and the teacher's feedback."*
-- *"Read the slides for topic 4 and make me a one-page summary."*
-- *"Save the exam formula sheet to my computer."*
+## Examples
+
+Tell your assistant, for example:
+
+- *"What is due this week?"*
+- *"Summarize the instructions for the lab 3 assignment. Tell me which files I sent."*
+- *"Show all my grades in Linear Algebra, with the feedback from the teacher."*
+- *"Read the slides for topic 4 and make a summary of one page."*
+- *"Save the formula sheet for the exam to my computer."*
 
 ## Install
 
-| You use | Install |
+| Your assistant | How to install |
 |---|---|
-| **Claude Desktop** | Download `moodle-study-mcp-<version>.mcpb` from the [latest release](https://github.com/Sevthered/moodle-study-mcp/releases/latest) and open it. Claude Desktop shows an install dialog. |
-| **Claude Code** | `claude mcp add moodle -- npx -y moodle-study-mcp` (on Windows: `claude mcp add moodle -- cmd /c npx -y moodle-study-mcp`) |
-| **Another MCP client** | Run `npx -y moodle-study-mcp` as a stdio server (see [docs/install.md](docs/install.md)). |
+| **Claude Desktop** | Download `moodle-study-mcp-<version>.mcpb` from the [last release](https://github.com/Sevthered/moodle-study-mcp/releases/latest). Open the file. Claude Desktop shows an install dialog. |
+| **Claude Code** | Run `claude mcp add moodle -- npx -y moodle-study-mcp`. On Windows, run `claude mcp add moodle -- cmd /c npx -y moodle-study-mcp`. |
+| **Other MCP clients** | Run `npx -y moodle-study-mcp` as a stdio server. Refer to [docs/install.md](docs/install.md). |
 
-Claude Desktop brings its own Node.js. For `npx`, you need Node.js 22.13 or later. Signing in
-through the browser needs Google Chrome or Microsoft Edge installed.
+Claude Desktop includes Node.js. To use `npx`, you must have Node.js 22.13 or newer. For the
+browser sign-in, you must have Google Chrome or Microsoft Edge on your computer.
 
-The `.mcpb` is not code-signed. To check a download, compare it with `SHA256SUMS` in the same
-release, or run `gh attestation verify moodle-study-mcp-<version>.mcpb --repo Sevthered/moodle-study-mcp`
-(the release workflow attests every bundle it builds). The npm package carries npm provenance.
+### Make sure that a download is correct
+
+The `.mcpb` file has no code signature. To make sure that the file is correct, use one of these
+two methods:
+
+- Compare its SHA-256 checksum with the `SHA256SUMS` file in the same release.
+- Run `gh attestation verify moodle-study-mcp-<version>.mcpb --repo Sevthered/moodle-study-mcp`.
+  The release workflow makes an attestation for each bundle that it builds.
+
+The npm package has npm provenance.
 
 ## Get started
 
-1. **Add your Moodle site** by the address you open it at. Ask your assistant:
-   *"Add my Moodle site https://moodle.example.edu"*, or run
-   `npx moodle-study-mcp add-site https://moodle.example.edu`.
-2. **Sign in.** Ask *"Sign me in to Moodle"*. A browser window opens on your institution's login
-   page. Sign in as usual, including any two-factor step. The window closes by itself.
-3. **Ask away.** Start with *"List my courses"*.
+1. Find the address of your Moodle site. Your browser shows this address when you open Moodle.
+2. Tell your assistant: *"Add my Moodle site https://moodle.example.edu"*.
+3. Tell your assistant: *"Sign me in to Moodle"*.
+4. If the browser shows the correct address of your Moodle site, click **Yes, continue**.
+5. Sign in on the sign-in page of your university or school.
+6. Do all the steps that the sign-in page shows, for example two-factor authentication.
+7. Tell your assistant: *"List my courses"*.
 
-Want to try it first? Moodle's public demo site, `https://school.moodledemo.net` (Mount Orange
-School), works with it. Its login page lists demo student accounts, and it is reset every hour on
-the hour.
+After step 6, the browser window closes automatically. Step 4 occurs only for the first sign-in to
+a site. Refer to [Sign in](docs/sign-in.md#the-site-check-page).
+
+You can also add a site from the command line:
+`npx moodle-study-mcp add-site https://moodle.example.edu`.
+
+To try the server first, use the demo site of Moodle: `https://school.moodledemo.net` (Mount Orange
+School). Its sign-in page shows demo student accounts. Moodle sets this site back to its initial
+condition at the start of each hour.
 
 ## Documentation
 
-- [Install](docs/install.md): Claude Desktop, Claude Code, other MCP clients, the command line
-- [Sign in](docs/sign-in.md): the three sign-in methods, where the token is kept, signing out
-- [Tools](docs/tools.md): every tool, its arguments, and what reading files can and cannot do
-- [Privacy and security](docs/privacy-and-security.md): what the assistant sees, what it never sees
-- [Configuration](docs/configuration.md): several sites, settings, environment variables, files
-- [Troubleshooting](docs/troubleshooting.md)
+- [Install](docs/install.md): Claude Desktop, Claude Code, other MCP clients, and the command line.
+- [Sign in](docs/sign-in.md): the three sign-in methods, the site check page, where the token is
+  kept, and how to sign out.
+- [Tools](docs/tools.md): all tools, their parameters, and the files that `read_file` can read.
+- [Privacy and security](docs/privacy-and-security.md): the data that the assistant sees, and the
+  data that it does not see.
+- [Configuration](docs/configuration.md): more than one site, optional values, environment
+  variables, and files.
+- [Troubleshooting](docs/troubleshooting.md): problems and how to correct them.
 
-## What the assistant sees
+## The data that the assistant sees
 
-The tools return only a fixed set of fields about you and your courses, and never ask Moodle for
-other people's records (no participant lists, emails or user IDs). **Text and files that teachers
-wrote are passed as they are:** a course description, a page, a teacher's feedback or a file read
-with `read_file` reaches the assistant, and the AI service behind it, exactly as you could open it in
-Moodle, including any names or student IDs in it, such as a marks list. See
-[Privacy and security](docs/privacy-and-security.md).
+The tools give only a specified set of data fields about you and your courses. The tools do not get
+records of other persons from Moodle. For example, they do not get participant lists, email
+addresses, or user IDs.
+
+**The tools send text and files from teachers without changes.** This includes course
+descriptions, pages, feedback, and the files that `read_file` reads. The assistant and its AI
+provider get this text as you see it in Moodle. The text can contain names or student IDs, for
+example in a list of grades. Refer to [Privacy and security](docs/privacy-and-security.md).
 
 ## Your responsibility
 
-This is an independent, unofficial tool. You decide whether to use it, with which Moodle site and
-with which AI assistant. By using it, you accept that:
+This tool is not from Moodle or from your university or school. You make the decision to use it.
+You also select the Moodle site and the assistant. When you use it, you agree to these conditions:
 
-- **Your institution's rules are yours to follow.** Universities and schools set their own rules on
-  accessing their systems with third-party software, on sending course material or other people's
-  data to outside services such as AI assistants, and on using AI in coursework. Read your
-  institution's acceptable-use policy and your subjects' rules on AI before you use this tool. If
-  they do not allow it, do not use it.
-- **What reaches your AI provider is your choice.** Everything the tools return is sent to the AI
-  client and provider you chose, under their terms and privacy policy.
-- **Course materials belong to their authors.** Reading a file through this tool gives you no right
-  to copy, share or reuse it beyond what your institution allows.
-- **Academic integrity is yours.** How you use an AI assistant in your studies is your
-  responsibility.
-- **Your institution can see the use.** Like the official Moodle app, this tool signs in as you and
-  its requests appear in Moodle's logs under your account.
-- **No warranty, no liability.** The software is provided "as is", without warranty of any kind (see
-  the [MIT License](LICENSE)). The authors and contributors are not liable for any claim, damages or
-  other liability arising from your use of it, including disciplinary, academic or account
-  consequences under your institution's rules.
+- **You must obey the rules of your university or school.** Universities and schools have rules
+  about third-party software that connects to their systems. They also have rules about how you
+  send course material and data about other persons to external services, for example AI
+  assistants. Some also have rules about AI in coursework. Before you use this tool, read these
+  rules and the AI rules of your subjects. If these rules do not let you use the tool, do not use
+  it.
+- **You select the data that goes to your AI provider.** The tools send all their results to the MCP
+  client and the AI provider that you selected. The terms and the privacy policy of that provider
+  apply to this data.
+- **The authors of course material keep their rights.** When you read a file with this tool, you
+  get no right to copy it, give it to other persons, or use it again. Only your university or
+  school can give you these rights.
+- **Academic integrity is your responsibility.** You make the decisions about how you use an AI
+  assistant for your courses.
+- **Your university or school can see the operations of the tool.** The tool signs in as you, as
+  the Moodle app does. Moodle records the operations of the tool in its logs, with the name of
+  your account.
+- **No warranty, no liability.** The software is provided "as is", without warranty of any kind
+  (refer to the [MIT License](LICENSE)). The authors and contributors are not liable for any claim,
+  damages or other liability arising from your use of it. This includes academic, disciplinary,
+  and account results that come from the rules of your university or school.
 
-## Development
+## For contributors
 
-```bash
-npm install
-npm run typecheck
-npm test                 # vitest; includes a browser sign-in against a fake Moodle (skipped without Chrome)
-npm run build && node dist/index.js help
-npm run pack:mcpb        # builds release/moodle-study-mcp-<version>.mcpb
-npm run ci               # every gate: clean install, typecheck, tests, bundle, bundle smoke, secret scan
-```
-
-Tests need Node.js 22.18 or later. Test data is invented: no real names, IDs, course content or tokens.
+- To build, test, or change the project, refer to [CONTRIBUTING.md](CONTRIBUTING.md).
+- To report a security problem, refer to [SECURITY.md](SECURITY.md). Do not report it in an issue.
 
 ## License and trademarks
 
-MIT — see [LICENSE](LICENSE). The bundle includes PDFium and other third-party components under
-their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The license is MIT. Refer to [LICENSE](LICENSE). The bundle includes PDFium and other third-party
+components. These components have different licenses. Refer to
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd
 or its related affiliates. This project is not affiliated with, endorsed by or supported by Moodle Pty

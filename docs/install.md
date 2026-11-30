@@ -1,46 +1,63 @@
 # Install
 
-moodle-study-mcp runs on your computer as an MCP server over stdio. Pick the section for the
-assistant you use. After installing, [add your site and sign in](sign-in.md).
+moodle-study-mcp is an MCP server. It operates on your computer and connects to your assistant
+through stdio. Use the section for your assistant. After you install the server,
+[add your Moodle site and sign in](sign-in.md).
 
-**Requirements**
+## Necessary software
 
-- macOS, or Windows (support being verified). Linux is not supported yet.
-- Google Chrome or Microsoft Edge, for signing in through the browser (the other sign-in methods
-  need no browser automation, see [Sign in](sign-in.md)).
-- Node.js 22.13 or later, except in Claude Desktop, which brings its own.
+- macOS or Windows. You cannot use the server on Linux at this time.
+- Google Chrome or Microsoft Edge, for the browser sign-in. The other sign-in methods do not use
+  Chrome or Edge. Refer to [Sign in](sign-in.md).
+- Node.js 22.13 or newer. Claude Desktop includes Node.js, thus this item does not apply to Claude
+  Desktop.
 
 ## Claude Desktop
 
 1. Download `moodle-study-mcp-<version>.mcpb` from the
-   [latest release](https://github.com/Sevthered/moodle-study-mcp/releases/latest).
-2. Open the file. Claude Desktop shows an install dialog; click **Install**.
-3. Start a new chat and ask: *"Add my Moodle site https://moodle.example.edu and sign me in."*
+   [last release](https://github.com/Sevthered/moodle-study-mcp/releases/latest).
+2. Open the file.
+3. In the install dialog, click **Install**.
+4. Start a new chat.
+5. Tell your assistant: *"Add my Moodle site https://moodle.example.edu and sign me in."*
 
-The extension has optional settings (Settings → Extensions → Moodle Study (read-only)): a download folder, a
-maximum download size, and a site URL and token for sites where browser sign-in does not work. See
-[Configuration](configuration.md).
+The extension has optional values in **Settings** > **Extensions** > **Moodle Study (read-only)**:
 
-**Updating:** download the new `.mcpb` and open it; Claude Desktop offers to update. Start a new chat
-afterwards: a chat that is already open keeps the old tool descriptions.
+- A download folder.
+- The largest file that `download_file` saves.
+- A Moodle site URL and a token, for sites where the browser sign-in does not operate.
+
+Refer to [Configuration](configuration.md#optional-values).
+
+### Update the extension
+
+1. Download the new `.mcpb` file.
+2. Open the file.
+3. In the dialog, click the button that updates the extension.
+4. Start a new chat.
+
+A chat that you opened before the update keeps the previous tool descriptions. Thus, you must
+start a new chat after each update.
 
 ## Claude Code
+
+On macOS, run this command:
 
 ```bash
 claude mcp add moodle -- npx -y moodle-study-mcp
 ```
 
-On Windows, `npx` has to be started through `cmd`:
+On Windows, `npx` must start through `cmd`. Run this command:
 
 ```bash
 claude mcp add moodle -- cmd /c npx -y moodle-study-mcp
 ```
 
-Then, in Claude Code: *"Add my Moodle site https://moodle.example.edu and sign me in."*
+Then tell Claude Code: *"Add my Moodle site https://moodle.example.edu and sign me in."*
 
 ## Other MCP clients
 
-Any client that can start a stdio server works. The usual JSON configuration:
+You can use all MCP clients that can start a stdio server. This is the usual JSON configuration:
 
 ```json
 {
@@ -55,16 +72,18 @@ Any client that can start a stdio server works. The usual JSON configuration:
 
 On Windows, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "moodle-study-mcp"]`.
 
-The server talks to the client over *stdio* (its standard input and output): stdout carries only
-the MCP protocol, and its log lines go to stderr.
+The server and the client send data to each other through stdio (standard input and standard
+output). The server writes only the MCP protocol to stdout. It writes its log lines to stderr.
 
-Don't put a Moodle token in this configuration unless you have to: most clients store it in a
-plain-text file. Sign in with the browser instead (see [Sign in](sign-in.md)).
+CAUTION: Do not put a Moodle token in this configuration. Most clients keep their configuration in
+a plain-text file, and other software on your computer can read the token there.
+
+Use the browser sign-in. Refer to [Sign in](sign-in.md).
 
 ## Command line
 
-The same package is also a small command-line tool, for setting up sites and signing in without an
-assistant, and for the sign-in methods that are command-line only:
+The same package is also a small command-line tool. Use it to add sites and sign in without an
+assistant. Two sign-in methods are available only on the command line.
 
 ```text
 npx moodle-study-mcp help
@@ -73,14 +92,20 @@ npx moodle-study-mcp login
 npx moodle-study-mcp status
 ```
 
-Run with no arguments, it starts the MCP server on stdio (that is what MCP clients run). The full
-list of commands is in [Configuration](configuration.md#command-line).
+When you run the command without arguments, it starts the MCP server on stdio. MCP clients use
+the command in this mode. For the full list of commands, refer to
+[Configuration](configuration.md#command-line).
 
 ## Uninstall
 
-1. Sign out of every site first, so the tokens are deleted from your keychain: ask *"Remove my
-   Moodle site"*, or run `npx moodle-study-mcp remove-site <alias>` for each site.
-2. Remove the extension in Claude Desktop (Settings → Extensions), or
-   `claude mcp remove moodle` in Claude Code.
-3. Optionally delete the configuration folder listed in
-   [Configuration](configuration.md#files), and the downloaded files in `Downloads/Moodle Study`.
+1. Remove each of your Moodle sites. This deletes their tokens from the credential store.
+   - In the chat, tell your assistant: *"Remove my Moodle site"*.
+   - On the command line, run `npx moodle-study-mcp remove-site <alias>` for each site.
+2. Remove the extension.
+   - In Claude Desktop, go to **Settings** > **Extensions**.
+   - In Claude Code, run `claude mcp remove moodle`.
+3. Optional: delete the configuration folder. Refer to [Configuration](configuration.md#files).
+4. Optional: delete the downloaded files in `Downloads/Moodle Study`.
+
+If you do not do step 1, the tokens stay in the credential store (macOS Keychain or Windows
+Credential Manager).

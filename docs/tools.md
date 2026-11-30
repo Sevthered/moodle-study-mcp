@@ -1,90 +1,113 @@
 # Tools
 
-You don't call these yourself: your assistant picks them. This page is for knowing what it can and
-cannot do. Tools work on one site per call: they take an optional `site` (an alias from
-`list_sites`) and otherwise use the default site. `remove_site` needs the alias; `add_site` creates
-one.
+You do not use these tools. Your assistant selects them. This page tells you the tasks
+that the assistant can do and the tasks that it cannot do.
 
-The course, deadline, assignment and grade tools also take `refresh: true`, which skips the
-[cache](privacy-and-security.md#load-on-your-moodle) for that call.
+## Parameters that many tools use
 
-Tools that work on one course take `course`: the course's id or part of its name ("algebra").
-When several courses match, or none does, the reply lists the candidates.
-
-Moodle identifies each activity or resource in a course by a number, its **cmid** (course module
-id). The tools list it next to every item, and the assistant uses it to ask for that item.
+- **`site`:** each tool operates on one Moodle site for each call. Most tools accept an optional
+  `site` parameter, which is an alias from `list_sites`. Without `site`, a tool uses the default
+  site. `remove_site` must have the alias. `add_site` makes a new alias.
+- **`refresh`:** these tools accept `refresh: true`: `list_courses`, `get_course_contents`,
+  `get_course_item`, `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, and
+  `get_grades`. With `refresh: true`, the tool does not use the
+  [cache](privacy-and-security.md#load-on-your-moodle-site) for that call.
+- **`course`:** tools that operate on one course accept the ID of the course or a part of its name,
+  for example "algebra". If more than one course agrees with the name, or no course agrees, the
+  result shows a list of possible courses.
+- **`cmid`:** Moodle gives a number to each activity or resource in a course. This number is the
+  **cmid** (course module ID). The tools show the cmid of each item. The assistant uses it to get
+  that item.
 
 ## Sites and sign-in
 
-| Tool | What it does | Arguments |
+| Tool | Function | Parameters |
 |---|---|---|
-| `list_sites` | Configured sites, the default one, and whether each is signed in (and as whom). | — |
-| `add_site` | Adds a site by URL, or by preset. Checks the site has the Moodle mobile web service. Stores no secret. | `url` or `preset` (+ `year`), `alias`, `make_default` |
+| `list_sites` | Shows the sites that you added and the default site. For each site, it shows if you are signed in, and with which name. | None |
+| `add_site` | Adds a site with its URL or with a preset. Makes sure that the site has the Moodle mobile web service on. Keeps no token. | `url` or `preset` (with `year`), `alias`, `make_default` |
 | `remove_site` | Removes a site and deletes its token from this computer. | `site` |
-| `login` | Opens Chrome or Edge at the site's login page and waits (up to 5 minutes) while you sign in. | `site` |
-| `auth_status` | Checks the stored token against Moodle. | `site` |
+| `login` | Opens Chrome or Edge on the sign-in page of the site. Waits for a maximum of 5 minutes while you sign in. | `site` |
+| `auth_status` | Sends the stored token to Moodle to make sure that it operates. | `site` |
 | `logout` | Deletes the stored token from this computer. | `site` |
 
-See [Sign in](sign-in.md) for the methods behind `login`.
+For the sign-in methods and the site check page, refer to [Sign in](sign-in.md).
 
-## Courses, deadlines, assignments, grades
+## Courses, deadlines, assignments, and grades
 
-| Tool | What it does | Arguments |
+| Tool | Function | Parameters |
 |---|---|---|
-| `list_courses` | Courses you are enrolled in. | `status`: `current` (default), `past`, `future`, `all`; `query` filters by name |
-| `get_course_contents` | Without `section`: an outline of every section with its activities (id, type, name, dates, done or not). With `section`: that section in full. | `course`, `section`, `include_files` |
-| `get_course_item` | One activity or resource in full: description, dates, completion, files, a page's text, a link's address, quiz timing and attempts, an assignment's due and cut-off dates. | `cmid` |
-| `get_upcoming_deadlines` | What you still have to do, soonest first: assignment due dates, quiz closing times and other deadlines from Moodle's timeline. Items already submitted or completed drop off. | `days` (default 14, up to 366), `course`, `include_overdue` (last 30 days, default on) |
-| `list_assignments` | Assignments in your current courses, sorted by due date, with the start of their instructions. | `course` |
-| `get_submission_status` | Your own submission for one assignment: status, files and text handed in, grade and feedback once released, and what you can still do. | `assignment_id` or `cmid` |
-| `get_grades` | Without `course`: the course total of every course. With it: every grade item, with range, percentage, weight and feedback. | `course` |
+| `list_courses` | Shows the courses that you are in. | `status`: `current` (default), `past`, `future`, or `all`. `query` shows only courses with this text in their name. |
+| `get_course_contents` | Without `section`: an outline of all sections and their activities (ID, type, name, dates, and if you completed them). With `section`: all of that section. | `course`, `section`, `include_files` |
+| `get_course_item` | One activity or resource in full. The result includes the description, dates, completion, and files. It also includes the text of a page, the address of a link, quiz times and attempts, and assignment due dates and cut-off dates. | `cmid` |
+| `get_upcoming_deadlines` | The tasks that you must do, with the nearest date first. These include assignment due dates, quiz close times, and other deadlines from the Moodle timeline. Items that you sent or completed are not in the list. | `days` (default 14, maximum 366), `course`, `include_overdue` (the last 30 days, default on) |
+| `list_assignments` | The assignments in the courses that are in progress, in the sequence of their due dates, with the start of their instructions. | `course` |
+| `get_submission_status` | Your submission for one assignment. The result shows its status and the files and text that you sent. It shows the grade and feedback when the teacher releases them. It also shows the tasks that you can do at this time. | `assignment_id` or `cmid` |
+| `get_grades` | Without `course`: the total grade of each course. With `course`: all grade items, with range, percentage, weight, and feedback. | `course` |
 
 ## Course files
 
-Files are found only through Moodle's own listings (`get_course_item`, `get_submission_status`, or
-`get_course_contents` with `include_files`). Each listed file has an **area**: `content` (the
-resource or folder itself), `intro` (attached to a description), `submission` (what you handed in)
-or `feedback` (from the teacher).
+The tools find files only in the lists that Moodle gives: `get_course_item`,
+`get_submission_status`, or `get_course_contents` with `include_files`. Each file in these lists has
+an **area**:
+
+| Area | Files |
+|---|---|
+| `content` | The resource or the folder |
+| `intro` | Files attached to a description |
+| `submission` | The files that you sent |
+| `feedback` | Files from the teacher |
 
 ### `read_file`
 
-Returns the text of one file, a window at a time, so long files don't flood the chat.
+`read_file` gives the text of one file, one part at a time. Thus, a long file does not fill the
+chat.
 
-| Format | Comes back as |
+| Format | Result |
 |---|---|
-| PDF | Pages. A scanned page, or a page whose text cannot be extracted, comes back as an image. |
-| PowerPoint (.pptx) | Slides, with speaker notes. A slide with only pictures comes back as its largest picture. |
-| Excel (.xlsx) | Parts of up to 200 rows of one sheet, as a table. |
-| Word (.docx) | Sections of about 4,000 characters, with headings, lists and tables. |
-| Text and code | Sections (CSV, LaTeX, MATLAB, Python, …). |
-| ZIP | The list of files inside. |
+| PDF | Pages. If the tool cannot get the text of a page, the page comes as an image. |
+| PowerPoint (.pptx) | Slides, with speaker notes. If a slide has only pictures, the slide comes as its largest picture. |
+| Excel (.xlsx) | Parts of one sheet as a table, with a maximum of 200 rows in each part. |
+| Word (.docx) | Sections of approximately 4,000 characters, with headings, lists, and tables. |
+| Text and code | Sections (CSV, LaTeX, MATLAB, Python, and other text formats). |
+| ZIP | The list of files in the ZIP file. |
 
-- **Arguments:** `cmid`, `file` (exactly as listed), `area`, then `pages` (like `"5"` or `"5-12"`),
-  `offset` and `max_chars` (2,000–80,000, default 40,000) to page through it. Every reply starts
-  with a line that says which pages came back and gives the exact calls for the rest, sized so the
-  assistant can ask for all of them at once.
-- **Every page is accounted for.** Pages without text are marked (blank, scanned, unreadable,
-  damaged), never skipped silently.
-- **Images:** up to three per call, each a JPEG of at most 180 KB. Pages whose image turns out
-  unusable do not use up one of the three.
-- **Limits:** files up to 64 MB; up to about 2 million characters of text per file. Reading runs in
-  a separate worker with time (30 seconds) and memory limits, so a broken or hostile file cannot
-  hang or crash the server.
-- **Not readable:** old Office formats (.doc, .xls, .ppt), images, password-protected files. Use
-  `download_file` and open those on your computer.
-- The text is cached for 10 minutes, so paging through a file downloads it once.
+- **Parameters:** `cmid`, `file` (the name as the list shows it), and `area`. To get more of the
+  file, use `pages` (for example `"5"` or `"5-12"`), `offset`, and `max_chars`. `max_chars` is
+  2,000 to 80,000, and the default is 40,000.
+- **The first line of each result** tells the pages that came back. It also gives the correct calls
+  for the remaining pages. The assistant can send all these calls together.
+- **The result identifies all pages, also pages without text.** For a page without text, the
+  result gives the cause: empty, only an image, the tool cannot read it, or damaged.
+- **Images:** a maximum of three for each call. Each image is a JPEG of a maximum of 180 KB. If the
+  tool cannot use an image, that image does not count as one of the three.
+- **Limits:** files of a maximum of 64 MB, and approximately 2 million characters of text for each
+  file. The tool reads files in an isolated worker with a time limit (30 seconds) and memory limits.
+  Thus, a damaged or dangerous file cannot stop the server.
+- **Files that the tool cannot read:** Office formats from before 2007 (.doc, .xls, .ppt), images,
+  and files with a password. Use `download_file` and open these files on your computer.
+- **Cache:** the tool keeps the text for 10 minutes. Thus, when the assistant reads more parts of a
+  file, the tool downloads the file only one time.
 
 ### `download_file`
 
-Saves up to 10 named files per call to your computer, by default in `Downloads/Moodle Study/<course>/` (the folder can
-be changed in [Configuration](configuration.md#settings)), and says where. It never overwrites a
-file: asking again for the same, unchanged file reports the existing copy; if a different file with
-that name is already there, the new one is saved as `name (1).ext`. Saved files get the usual
-"downloaded from the internet" mark (macOS quarantine, Windows Zone.Identifier), so your system
-treats them like any other download. Each file is named exactly as Moodle lists it; there is no
-"whole course" or wildcard mode. The reply has one line per file, and a file that fails does not
-stop the others. The size limit is 100 MB per file by default, adjustable from 1 to 500 MB, and one
-call saves at most 500 MB.
+`download_file` saves files from Moodle to your computer. It saves a maximum of 10 files in each
+call. Each file must have the name that Moodle shows for it. There is no mode that saves all files
+of a course, and you cannot use wildcards.
 
-The file is on your computer only. To have the assistant read a format `read_file` doesn't handle,
-drag the saved file into the chat yourself.
+- **Folder:** the default folder is `Downloads/Moodle Study/<course>/`. You can change the folder
+  in [Configuration](configuration.md#optional-values).
+- **Result:** the result has one line for each file and tells where the file is. If one file
+  cannot be saved, the tool continues with the other files.
+- **No replaced files:** the tool does not replace a file. If the same file is in the folder, the
+  result shows that file. If a different file with the same name is in the folder, the tool saves
+  the new file as `name (1).ext`.
+- **File date:** each saved file has the date that Moodle shows for it, not the date of the
+  download.
+- **Download mark:** each saved file gets the usual mark for files from the internet (macOS
+  quarantine, Windows Zone.Identifier). Thus, your computer operates on it as on other downloaded
+  files.
+- **Download limits:** the default limit is 100 MB for each file. You can set it from 1 MB to 500 MB.
+  One call saves a maximum of 500 MB.
+
+The file is only on your computer. The assistant cannot read a file in a format that `read_file`
+does not read. To give that file to the assistant, drag the saved file into the chat.

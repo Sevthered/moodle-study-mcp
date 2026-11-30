@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/Sevthered/moodle-study-mcp/security/advisories/new
+    about: Report security problems in private. Do not open a public issue for them.
+  - name: Troubleshooting
+    url: https://github.com/Sevthered/moodle-study-mcp/blob/main/docs/troubleshooting.md
+    about: Solutions for frequent problems with the sign-in, the tools and the files.

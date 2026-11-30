@@ -1,0 +1,50 @@
+name: Problem report
+description: Something in moodle-study-mcp does not operate as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **CAUTION: Do not put tokens, passwords, course names, file names or other course content in this issue.** Issues are public.
+        For a security problem, do not use this form. Use the steps in [SECURITY.md](https://github.com/Sevthered/moodle-study-mcp/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version of moodle-study-mcp (Claude Desktop shows it on the extension page).
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options: [Claude Desktop, Claude Code, Other MCP client]
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Windows, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps that cause the problem. Use fake names.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: What occurred, and what you expected. Copy the error text. Remove all course content from it.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines (optional)
+      description: Lines that start with [moodle-study-mcp]. They contain no tokens. Remove all course content from them.
+      render: text

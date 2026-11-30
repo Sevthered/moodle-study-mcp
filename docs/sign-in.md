@@ -1,96 +1,168 @@
 # Sign in
 
-moodle-study-mcp talks to Moodle with the same kind of token the official Moodle app uses (the
-"Moodle mobile web service"). You get that token by signing in; you never give your password to the
-tool or to the AI.
+moodle-study-mcp uses the same type of token as the Moodle app (the "Moodle mobile web service").
+You get this token when you sign in. You do not give your password to the tool or to the
+assistant.
 
 ## Add your site first
 
-Add each Moodle site once, by the address you open it at:
+Add each Moodle site one time. Use the address that your browser shows when you open the site.
+Use one of these methods:
 
-- Ask your assistant: *"Add my Moodle site https://moodle.example.edu"*
-- or run `npx moodle-study-mcp add-site https://moodle.example.edu`
+- Tell your assistant: *"Add my Moodle site https://moodle.example.edu"*.
+- Run `npx moodle-study-mcp add-site https://moodle.example.edu`.
 
-The tool checks that the site has the mobile web service turned on, and reads from the site's
-public settings which sign-in methods it can offer. It stores no secret at this point.
+The tool makes sure that the site has the mobile web service on. It also reads the configuration
+of the site (without a sign-in) to find the sign-in methods that the site has. At this step, the tool
+keeps no token or password.
 
-Some institutions have a **preset** that fills in the address, useful when there is one Moodle site
-per academic year: `add-site --preset <id> --year 2026-27` (the year defaults to the current one).
-The list of presets is in `npx moodle-study-mcp help`.
+### Presets
+
+Some universities and schools have a **preset**. A preset gives the address of the site for you.
+A preset helps when a university or school has one Moodle site for each academic year.
+
+- Run `npx moodle-study-mcp add-site --preset <id> --year 2026-27`.
+- If you do not give `--year`, the tool uses the academic year that is in progress. A new academic year starts
+  on 1 September.
+- To see the list of presets, run `npx moodle-study-mcp help`.
 
 ## The three sign-in methods
 
 | Method | Where | When to use it |
 |---|---|---|
-| **Browser** | `login` tool, or `npx moodle-study-mcp login` | The normal way. Works with single sign-on and two-factor authentication. |
-| **Manual** | `npx moodle-study-mcp login --manual` | When the browser method cannot start Chrome or Edge, or is blocked on your computer. |
-| **Paste a token** | `npx moodle-study-mcp login --paste`, or the token field in the Claude Desktop settings | When your site shows a *Security keys* page and the other methods do not work. |
+| **Browser** | The `login` tool, or `npx moodle-study-mcp login` | Use this method first. It operates with single sign-on and two-factor authentication. |
+| **Manual** | `npx moodle-study-mcp login --manual` | Use it when the browser method cannot start Chrome or Edge, or when your computer stops it. |
+| **Paste a token** | `npx moodle-study-mcp login --paste`, or the token field in Claude Desktop | Use it when your site shows a **Security keys** page and the other methods do not operate. |
 
-Which methods a site offers depends on how it is set up. `list_sites` and the `add_site` reply show
-them. The manual and paste methods are deliberately **not** available as AI tools: they involve
-copying a secret, and secrets never pass through the chat.
+The configuration of each site sets the methods that it has. The `list_sites` tool and the result
+of the `add_site` tool show these methods.
+
+The manual method and the paste method are not available as assistant tools. With these methods,
+you copy a token or a link that contains a token. A token must not go through the chat.
 
 ### Browser
 
-The `login` tool (or `npx moodle-study-mcp login`) opens Google Chrome or Microsoft Edge on your
-screen, with a fresh temporary profile: it cannot see your usual browser's cookies, passwords or
-history. The profile is deleted afterwards; if that fails (on Windows a file can still be in use),
-the next sign-in cleans up leftover profiles older than 6 hours. The window shows your institution's normal login
-page. Sign in as usual, including any two-factor step; the tool waits up to 5 minutes. When Moodle
-hands over the app token, the tool keeps it and closes the window.
+The `login` tool and `npx moodle-study-mcp login` do these steps:
+
+1. The tool opens Google Chrome or Microsoft Edge on your screen, with a new temporary profile.
+2. For the first sign-in to a site, the browser shows the [site check page](#the-site-check-page).
+3. The browser shows the usual sign-in page of your university or school.
+4. You sign in. You also do all the steps that the page shows, for example two-factor
+   authentication.
+5. Moodle gives the token to the tool. The tool keeps the token and closes the window.
+
+The tool waits for a maximum of 5 minutes. This time includes the time on the site check page.
+
+The temporary profile cannot see the cookies, passwords, or history of your usual browser. The tool
+deletes the profile after the sign-in. On Windows, this can stop if a file in the profile is open.
+In this condition, the next sign-in deletes the remaining profiles that the tool made more than 6
+hours before.
+
+### The site check page
+
+For the first sign-in to a site, the browser shows a page from the tool. This page does not come
+from the internet. The page shows:
+
+- The title "Your AI assistant wants you to sign in to *host*". The *host* is the address of the
+  site, for example `moodle.example.edu`.
+- The text "Is this the address of your Moodle site?"
+- Two buttons: **Yes, continue** and **No, close**.
+- The text "If you did not ask to sign in, close this window."
+
+Do these steps:
+
+1. Compare the address on the page with the address of your Moodle site.
+2. If the two addresses are the same, click **Yes, continue**.
+3. If the addresses are not the same, click **No, close**.
+4. If you did not tell your assistant to sign you in, close the window.
+
+When you click **No, close** or close the window, the sign-in stops. The browser does not go to
+the site.
+
+**The function of this page:** Text in a course or in a file can tell the assistant to add an
+incorrect site. That site can show a sign-in page that looks the same as the page of your
+university or school. The assistant cannot click the buttons on the site check page through the
+tools of moodle-study-mcp. You must click them.
+
+The browser does not show the site check page in these conditions:
+
+- The site comes from a preset, for example UAB.
+- You signed in to the site before.
 
 ### Manual
 
-For sites whose public settings allow it:
+Use this method only if your site lets you use it.
 
-1. Run `npx moodle-study-mcp login --manual`. It prints a link.
-2. Open the link in any browser and sign in.
-3. On the page that says the app is launching, right-click **Click here to launch the app** and
-   copy the link address.
-4. Paste it into the terminal (the input is hidden).
+1. Run `npx moodle-study-mcp login --manual`. The tool shows a link.
+2. Open the link in a browser.
+3. Sign in.
+4. Find the page that tells you that the app starts.
+5. Right-click **Click here to launch the app**.
+6. Copy the link address.
+7. Paste the link into the terminal. The terminal does not show the text that you paste.
 
-The tool checks that the link belongs to the request it printed and to your site before keeping the
-token.
+If your browser tells you that it will open an app, click the button that cancels it.
 
-Sites whose app sign-in is set to "via the app" (the login form shown inside the app) accept this
-only right after a fresh login, which only the browser method can arrange; for them the manual
-method is not offered.
+The tool makes sure that the link agrees with the request that it started, and with your site.
+Then it keeps the token.
+
+Some sites set their app sign-in to "via the app", which shows the sign-in page in the app. These
+sites accept the link only immediately after a new sign-in. Only the browser method can do this.
+Thus, the tool does not give the manual method for these sites.
 
 ### Paste a token
 
-If your Moodle shows **Preferences → Security keys** with a key for the *Moodle mobile web
-service*, copy that key and either:
+Your Moodle site can show a **Security keys** page in **Preferences**. If this page shows a row for
+the **Moodle mobile web service**, copy the token in the **Key** column. Then use one of these
+methods:
 
-- run `npx moodle-study-mcp login --paste` and paste it (the input is hidden), or
-- in Claude Desktop, put the site address and the key in the extension's settings (Claude Desktop
-  keeps the key in your OS keychain), then add that same site with `add_site` if you haven't yet.
+- Run `npx moodle-study-mcp login --paste` and paste the token. The terminal does not show the text
+  that you paste.
+- In Claude Desktop, put the site address and the token in **Settings** > **Extensions** >
+  **Moodle Study (read-only)**. Then add the same site with the `add_site` tool, if you did not
+  add it before.
 
-Many institutions hide the Security keys page from students; then use one of the other methods.
+Claude Desktop keeps the token in the credential store of your computer (macOS Keychain or Windows
+Credential Manager).
 
-## Where the token is kept
+Many universities and schools do not show the **Security keys** page to students. If you cannot
+find it, use one of the other methods.
 
-- **macOS:** the login keychain (Keychain Access), service `moodle-study-mcp`, one item per site.
-- **Windows:** Windows Credential Manager, one entry per site. Windows does not let the tool choose
-  how the entry persists, so with a roaming profile it may roam to other computers you sign in to.
-- **From the environment:** a token can also be given as an environment variable, for example in an
-  MCP client's configuration. Most clients keep that configuration in a plain-text file, so prefer
-  the keychain. See [Configuration](configuration.md#environment-variables).
+## Where the tool keeps the token
 
-There is no plain-text fallback: if the keychain cannot be used, the tool says so instead of writing
-the token to a file. The token is never shown to the AI, never printed and never logged.
+The tool keeps each token in the credential store of your computer:
 
-## Check, sign out, remove
+- **macOS:** the login keychain (Keychain Access), service `moodle-study-mcp`, one item for each
+  site.
+- **Windows:** Windows Credential Manager, one item for each site. Windows does not let the tool
+  set how the item stays on the computer. Thus, with a roaming profile, the item can go to other
+  computers that you sign in to.
+- **Environment variables:** you can also give a token in an environment variable, for example in
+  the configuration of an MCP client. Most clients keep their configuration in a plain-text file.
+  Thus, use the credential store if you can. Refer to
+  [Configuration](configuration.md#environment-variables).
 
-- `auth_status` (or `npx moodle-study-mcp status`) checks the stored token against Moodle.
-- `logout` (or `npx moodle-study-mcp logout`) deletes the token from the keychain. A token given
-  through the environment is not touched: remove it from your client's configuration yourself. The
-  token itself stays valid on Moodle until it expires. To cancel it sooner, use **Reset** on your
-  Moodle's Preferences → Security keys page if your site shows it; otherwise ask the site's
-  administrators.
+If the tool cannot use the credential store, it tells you. It does not write the token to a file.
+The tool does not show the token to the assistant. It does not print the token or write it to a
+log.
+
+## Examine, sign out, and remove
+
+- `auth_status` (or `npx moodle-study-mcp status`) sends the stored token to Moodle to make sure
+  that it operates.
+- `logout` (or `npx moodle-study-mcp logout`) deletes the token from the credential store.
 - `remove_site` (or `npx moodle-study-mcp remove-site <alias>`) removes the site and deletes its
   token.
 
-## When the token expires
+`logout` does not change a token in an environment variable. To remove that token, remove it from
+the configuration of your client.
 
-Tokens expire after a time set by your institution. When Moodle rejects a token, the tool stops
-using that site and asks you to sign in again. It never retries with a rejected token.
+After `logout`, Moodle continues to accept the token until the token is expired. To stop it before then, go to
+**Preferences** > **Security keys** in Moodle and click **Reset**. If your site does not show this
+page, speak to the administrators of the site.
+
+## When the token is expired
+
+Your university or school sets the time that a token operates. After this time, the token is
+expired. When Moodle does not accept a token, the tool does not use that site again until you sign
+in again. The tool tells you to sign in again. It does not try again with the same token.

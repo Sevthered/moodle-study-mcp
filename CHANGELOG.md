@@ -1,0 +1,23 @@
+# Changelog
+
+This file gives the changes that students and contributors can see. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+The first public release (1.0.0).
+
+### Added
+
+- Read-only access to a student's Moodle for an assistant, through the Model Context Protocol (MCP).
+  The tool sends only the read-only functions in its allow-list.
+- Study tools: `list_courses`, `get_course_contents`, `get_course_item`, `get_upcoming_deadlines`,
+  `list_assignments`, `get_submission_status` and `get_grades`.
+- File tools: `read_file` gives the text of PDF, Word, PowerPoint, Excel and text files, page by
+  page. `download_file` saves up to 10 course files in one call.
+- Sign-in through the browser, with the token kept in the credential store (macOS Keychain or
+  Windows Credential Manager). The first sign-in to a site that you added by its address shows a
+  site check page in the browser.
+- More than one Moodle site, with a default site. A preset for the UAB e-aules sites.
+- A `.mcpb` file for Claude Desktop on macOS and Windows, and the npm package for `npx`.
