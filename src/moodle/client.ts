@@ -75,7 +75,7 @@ export function pluginfileUrl(wwwroot: string, fileurl: string): string {
 }
 
 /** Reads at most `max` bytes of a body as text, then cancels the rest. */
-async function readCapped(response: Response, max: number): Promise<string> {
+export async function readCapped(response: Response, max: number): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return '';
   const chunks: Uint8Array[] = [];

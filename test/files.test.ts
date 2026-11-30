@@ -126,7 +126,7 @@ describe('download_file', () => {
   it('a second call reports the existing copy without downloading again', async () => {
     await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
     const again = await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
-    expect(text(again)).toMatch(/^Already downloaded/);
+    expect(text(again)).toMatch(/^_Data from Moodle below[^\n]*\nAlready downloaded/);
     expect(fileCalls()).toHaveLength(1);
   });
 
@@ -423,6 +423,13 @@ describe('download plumbing (unit)', () => {
     expect(sanitiseSegment('.hidden')).toBe('_hidden');
     expect(sanitiseSegment('name. . ')).toBe('name');
     expect(sanitiseSegment('nul.tar.gz')).toBe('_nul.tar.gz');
+    // Windows ignores trailing dots and spaces, so these are device names too.
+    expect(sanitiseSegment('CON .pdf')).toBe('_CON.pdf');
+    expect(sanitiseSegment('COM1 .txt')).toBe('_COM1.txt');
+    expect(sanitiseSegment('aux. .docx')).toBe('_aux.docx');
+    expect(sanitiseSegment('CONIN$.txt')).toBe('_CONIN$.txt');
+    expect(sanitiseSegment('conout$')).toBe('_conout$');
+    expect(sanitiseSegment('console.pdf')).toBe('console.pdf');
     expect(sanitiseSegment('  ')).toBe('file');
     expect(sanitiseSegment('Cafe\u0301.pdf')).toBe('Café.pdf');
     const long = sanitiseSegment(`${'é'.repeat(200)}.pdf`);

@@ -10,7 +10,7 @@ import { ReasonError } from '../errors.js';
  * hidden .part file and published with a hard link so an existing file is never overwritten.
  */
 
-const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i;
+const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i;
 const MAX_NAME_BYTES = 180;
 
 const EXT_BY_MIME: Record<string, string> = {
@@ -53,8 +53,9 @@ export function sanitiseSegment(name: string, fallback = 'file'): string {
   if (!s) s = fallback;
   const dot = s.lastIndexOf('.');
   const ext = dot > 0 && Buffer.byteLength(s.slice(dot)) <= 16 ? s.slice(dot) : '';
-  let stem = ext ? s.slice(0, dot) : s;
-  if (RESERVED.test(stem.split('.')[0]!)) stem = `_${stem}`;
+  // Trailing dots and spaces come off first: Windows ignores them, so "CON .pdf" is the device CON.
+  let stem = (ext ? s.slice(0, dot) : s).replace(/[. ]+$/, '') || '_';
+  if (RESERVED.test(stem.split('.')[0]!.replace(/[. ]+$/, ''))) stem = `_${stem}`;
   stem = cutBytes(stem, MAX_NAME_BYTES - Buffer.byteLength(ext)).replace(/[. ]+$/, '') || '_';
   return stem + ext;
 }

@@ -20,6 +20,30 @@ export interface BrowserLoginOptions {
   viaLoginPage?: boolean;
   /** Test hook: start headless. Real logins are always headed (the user types the password). */
   headless?: boolean;
+  /**
+   * Host to confirm before anything loads from the site. Text from a course or a file can make the
+   * assistant add a look-alike site and call login; only the student can click this local page.
+   */
+  confirmHost?: string;
+  /** Test hook: click this button on the confirmation page (headless tests). */
+  confirmClick?: 'yes' | 'no';
+}
+
+/** The local page shown before the first sign-in to a site. `host` is shown as given (punycode). */
+export function confirmPageHtml(host: string): string {
+  const h = host.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Confirm the site - Moodle Study</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#f4f6f7;color:#14161a}
+main{max-width:34rem;margin:24px;padding:28px;background:#fff;border-radius:10px;box-shadow:0 1px 3px #0002}
+h1{font-size:22px;line-height:1.3;margin:0 0 12px}code{font-size:20px;background:#eef1f3;padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
+.b{display:flex;gap:12px;margin:20px 0 12px;flex-wrap:wrap}button{font:inherit;padding:10px 18px;border-radius:6px;border:1px solid #0b5d63;cursor:pointer}
+#yes{background:#0b5d63;color:#fff}#no{background:#fff;color:#0b5d63}p.s{color:#5b6168;font-size:15px;margin:0}</style></head>
+<body><main><h1>Your AI assistant wants you to sign in to <code>${h}</code></h1>
+<p>Is this the address of your Moodle site?</p>
+<div class="b"><button id="yes" type="button">Yes, continue</button><button id="no" type="button">No, close</button></div>
+<p class="s">If you did not ask to sign in, close this window.</p></main>
+<script>for(const id of ['yes','no'])document.getElementById(id).onclick=()=>{document.querySelectorAll('button').forEach(b=>b.disabled=true);document.documentElement.dataset.choice=id};</script>
+</body></html>`;
 }
 
 const APP_LAUNCH = /^[a-z][a-z0-9+.-]*:\/\/token=/i;
@@ -129,6 +153,9 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
 
   try {
     const page = context.pages()[0] ?? (await context.newPage());
+    // One deadline for the site check and the sign-in together.
+    const deadline = Date.now() + timeoutMs;
+    if (opts.confirmHost) await confirmInBrowser(page, context, opts, timeoutMs);
     const cdp = await context.newCDPSession(page);
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${origin}/*`, resourceType: 'Document', requestStage: 'Response' }] });
 
@@ -155,7 +182,8 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
           if (opts.viaLoginPage && status === 200 && isLaunchPhpUrl(event.request.url, opts.wwwroot)) {
             // Only an error page comes back as 200 here: a step after sign-in cleared justloggedin.
             reject(
-              new Error(
+              new ReasonError(
+                'login-step-after-sign-in',
                 'Moodle showed a step after sign-in (for example a site policy or a password change), so it would not hand over the app sign-in. ' +
                   'Finish that step in the browser if it is still open, then run login again.' +
                   pasteHint,
@@ -168,10 +196,13 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       page.on('request', (req) => {
         if (APP_LAUNCH.test(req.url())) resolve(req.url());
       });
-      context.on('close', () => reject(new Error(`The browser was closed before the login finished.${pasteHint}`)));
-      const timer = setTimeout(() => reject(new Error(`Login not completed within ${Math.round(timeoutMs / 60_000)} minutes.${pasteHint}`)), timeoutMs);
+      context.on('close', () => reject(new ReasonError('login-browser-closed', `The browser was closed before the login finished.${pasteHint}`)));
+      const timer = setTimeout(
+        () => reject(new ReasonError('login-timeout', `Login not completed within ${Math.round(timeoutMs / 60_000)} minutes.${pasteHint}`)),
+        Math.max(0, deadline - Date.now()),
+      );
       timer.unref();
-      opts.signal?.addEventListener('abort', () => reject(new Error('Login cancelled.')), { once: true });
+      opts.signal?.addEventListener('abort', () => reject(new ReasonError('login-cancelled', 'Login cancelled.')), { once: true });
     });
 
     if (opts.viaLoginPage) {
@@ -195,4 +226,41 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     await context.close().catch(() => {});
     removeProfile(profile);
   }
+}
+
+type LoginPage = Awaited<ReturnType<Awaited<ReturnType<typeof import('playwright-core')['chromium']['launchPersistentContext']>>['newPage']>>;
+type LoginContext = Awaited<ReturnType<typeof import('playwright-core')['chromium']['launchPersistentContext']>>;
+
+/**
+ * Shows the local site check page and resolves only when the student clicks "Yes, continue". The page
+ * records the choice in its own DOM; nothing is exposed to the pages that load after it.
+ */
+async function confirmInBrowser(page: LoginPage, context: LoginContext, opts: BrowserLoginOptions, timeoutMs: number): Promise<void> {
+  const host = opts.confirmHost!;
+  // After a deliberate "No" the assistant must not push: an injected prompt would use that to nag.
+  const refused = (how: 'no' | 'unanswered' = 'unanswered') =>
+    new ReasonError(
+      'login-not-confirmed',
+      how === 'no'
+        ? `The student clicked "No, close" for ${host}, so the browser did not open it. Do not call login for this site again unless the student asks for it.`
+        : `The student did not confirm ${host} in the browser (no answer, or the window was closed), so the browser did not open it. Call login again only if the student asks for it.`,
+    );
+  await page.setContent(confirmPageHtml(host));
+  log('info', 'login: waiting for the student to confirm the site in the browser');
+  if (opts.confirmClick) await page.click(`#${opts.confirmClick}`);
+  const stop = new Promise<never>((_resolve, reject) => {
+    context.on('close', () => reject(refused()));
+    opts.signal?.addEventListener('abort', () => reject(new ReasonError('login-cancelled', 'Login cancelled.')), { once: true });
+  });
+  stop.catch(() => {});
+  const choice = await Promise.race([
+    page
+      .waitForFunction(() => document.documentElement.dataset.choice, undefined, { timeout: timeoutMs, polling: 200 })
+      .then((h) => h.jsonValue() as Promise<string>),
+    stop,
+  ]).catch((err: Error) => {
+    if (err instanceof ReasonError) throw err;
+    throw refused(); // timeout, or the page went away
+  });
+  if (choice !== 'yes') throw refused('no');
 }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { looksLikeSecret, redact } from '../src/redact.js';
+import { looksLikeSecret, redact, redactOutput } from '../src/redact.js';
 import { decodeAppToken, launchUrl } from '../src/auth/apptoken.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -18,6 +18,8 @@ import { TtlCache } from '../src/cache.js';
 import { ALLOWED_FUNCTIONS } from '../src/moodle/allowlist.js';
 import { clip, htmlToText, isoLocal, relative } from '../src/text.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle } from './fixtures/fake-moodle.js';
+import { confirmPageHtml } from '../src/auth/browser-login.js';
+import { getPublicConfig } from '../src/moodle/public-config.js';
 
 const noWait = () => new Limiter(2, 0);
 const instant = async () => {};
@@ -490,3 +492,64 @@ describe('site file writes (review L7)', () => {
     expect(fs.readdirSync(dir)).toEqual(['sites.json']);
   });
 });
+
+describe('sign-in confirmation page', () => {
+  it('shows the host as text, never as markup, with both choices', () => {
+    const html = confirmPageHtml('evil.example"><script>x()</script>');
+    expect(html).toContain('evil.example&#34;&#62;&#60;script&#62;x()&#60;/script&#62;');
+    expect(html).not.toContain('<script>x()');
+    expect(html).toMatch(/Your AI assistant wants you to sign in to <code>/);
+    expect(html).toContain('Yes, continue');
+    expect(html).toContain('No, close');
+    expect(html).toContain('If you did not ask to sign in, close this window.');
+  });
+  it('shows a look-alike host in punycode, as the URL parser gives it', () => {
+    const host = new URL('https://xn--e-ules-0ta.example/').host; // "e-àules"-style look-alike
+    expect(confirmPageHtml(host)).toContain('xn--e-ules-0ta.example');
+    expect(new URL('https://e-àules.example/').host).toMatch(/^xn--/);
+  });
+});
+
+describe('output safety net (redactOutput)', () => {
+  it('masks token-bearing URLs and private access keys', () => {
+    const key = 'Ab12'.repeat(8);
+    expect(redactOutput(`see https://m.example/webservice/x.php?wstoken=${'f'.repeat(32)}&a=1`)).toBe('see https://m.example/webservice/x.php?wstoken=[redacted]&a=1');
+    expect(redactOutput(`(https://m.example/x?token=abc)`)).toBe('(https://m.example/x?token=[redacted])');
+    expect(redactOutput(`https://m.example/tokenpluginfile.php/${key}/12/mod_resource/content/0/a.pdf`)).toBe(
+      'https://m.example/pluginfile.php/12/mod_resource/content/0/a.pdf',
+    );
+    expect(redactOutput(`moodlemobile://token=${Buffer.from(`x:::${'a'.repeat(32)}`).toString('base64')}`)).toBe('[app-launch-url]');
+  });
+  it('stays linear on long runs of letters and digits (a DNA sequence, a hex dump, minified code)', () => {
+    for (const run of ['A'.repeat(200_000), 'ACGT'.repeat(50_000), 'a1'.repeat(100_000)]) {
+      const started = performance.now();
+      expect(redactOutput(run)).toBe(run);
+      redact(run.slice(0, 50_000));
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+  it('rewrites URL-encoded tokenpluginfile links too', () => {
+    const key = 'Ab12'.repeat(8);
+    expect(redactOutput(`?u=https%3A%2F%2Fm.example%2Ftokenpluginfile.php%2F${key}%2F12%2Fa.pdf`)).toBe('?u=https%3A%2F%2Fm.example%2Fpluginfile.php%2F12%2Fa.pdf');
+  });
+  it('keeps study content intact', () => {
+    // A 64-hex hash in study notes (built at runtime so the repo's secret scan does not flag the source).
+    const hash = ['9f86d081884c7d65', '9a2feaa0c55ad015', 'a3bf4f1b2b0b822c', 'd15d6c15b0f00a08'].join('');
+    const code = `int code=5; state=2; token = next(); sha256 ${hash}`;
+    expect(redactOutput(code)).toBe(code);
+    expect(redactOutput('Read chapter 2 (pages 10-20).')).toBe('Read chapter 2 (pages 10-20).');
+  });
+});
+
+describe('public config request limits (L5)', () => {
+  it('gives up on a site that does not answer', async () => {
+    const hang = (_u: string, init: RequestInit) =>
+      new Promise<Response>((_r, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    await expect(getPublicConfig('https://slow.example', hang, 50)).rejects.toThrow(/did not answer within 0 s/);
+  });
+  it('refuses an answer bigger than 1 MB', async () => {
+    const big = async () => new Response(`[{"data":{"sitename":"${'x'.repeat(2 * 1024 * 1024)}"}}]`, { status: 200 });
+    await expect(getPublicConfig('https://big.example', big)).rejects.toThrow(/did not return a Moodle mobile public config/);
+  });
+});
+

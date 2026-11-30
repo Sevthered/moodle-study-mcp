@@ -4,6 +4,10 @@ Thumbs.db
 .idea/
 *.swp
 
+# Maintainer's private notes (a symlink): never in the repo
+wiki/
+wiki
+
 # Secrets — tokens never live in the repo
 .env
 .env.*

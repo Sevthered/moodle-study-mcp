@@ -13,6 +13,8 @@ export interface Site {
   preset?: string;
   loginMethods: LoginMethod[];
   addedAt: string;
+  /** Set when a token was first stored: the student has signed in to this host on purpose. */
+  confirmedAt?: string;
 }
 
 export interface SitesConfig {
@@ -126,7 +128,8 @@ export class SiteStore {
     const defaultWasReplaced = replaced !== undefined && config.defaultSite === replaced.alias;
     const next: SitesConfig = {
       ...config,
-      sites: [...others, site],
+      // Adding the same address again keeps the record that the student signed in to it.
+      sites: [...others, replaced?.confirmedAt && !site.confirmedAt ? { ...site, confirmedAt: replaced.confirmedAt } : site],
       defaultSite: makeDefault || defaultWasReplaced || !config.defaultSite ? site.alias : config.defaultSite,
     };
     await this.save(next);

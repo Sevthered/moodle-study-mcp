@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import type { Service } from '../service.js';
-import { fail, guarded, lean, siteArg } from './common.js';
+import { DATA_NOTE, fail, guarded, lean, siteArg } from './common.js';
 import { log } from '../log.js';
 import { redact } from '../redact.js';
 import { errorReason } from '../errors.js';
@@ -130,11 +130,11 @@ export function registerFileTools(server: McpServer, service: Service): void {
         }
         // One file: the reply (and an error) reads exactly as before multi-file calls.
         if (args.files.length === 1 && firstError) return fail(firstError);
-        if (saved === 0) return { content: [{ type: 'text', text: `No file saved.\n${lines.join('\n')}` }], isError: true };
+        if (saved === 0) return { content: [{ type: 'text', text: `No file saved.\n${DATA_NOTE}\n${lines.join('\n')}` }], isError: true };
         const head = args.files.length === 1 ? '' : `${saved} of ${args.files.length} file(s) saved or already there${failed ? `; ${failed} not saved` : ''}:\n`;
         const body = args.files.length === 1 ? lines[0] : lines.map((l) => (l.startsWith('- ') ? l : `- ${l}`)).join('\n');
         return {
-          content: [{ type: 'text', text: `${head}${body}\nThe files are on the student's computer. Claude cannot open them from here: to have Claude read one, drag it into the chat.` }],
+          content: [{ type: 'text', text: `${head}${DATA_NOTE}\n${body}\nThe files are on the student's computer. Claude cannot open them from here: to have Claude read one, drag it into the chat.` }],
         };
       }),
   );

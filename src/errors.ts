@@ -8,6 +8,8 @@ export class ReasonError extends Error {
   constructor(
     readonly reason: string,
     message: string,
+    /** The message quotes text from Moodle (course or file names, Moodle's own words). */
+    readonly quotesSite = false,
   ) {
     super(message);
   }

@@ -228,10 +228,14 @@ export class Service {
     if (!site.loginMethods.includes('browser')) {
       throw new ReasonError('login-method-unsupported', `${site.alias} does not support browser login. ${otherLogins(site)}`);
     }
+    // A site added by URL is confirmed in the browser before its first sign-in (prompt injection could
+    // have added it). Presets are built in; a site with a stored token was signed in to before.
+    const confirm = !site.preset && !site.confirmedAt && !(await this.tokens.get(site).catch(() => null));
     const token = await this.browserLogin({
       wwwroot: site.wwwroot,
       altWwwroots: [pc.wwwroot, pc.httpswwwroot ?? ''],
       viaLoginPage: pc.typeoflogin === LOGIN_VIA_APP,
+      confirmHost: confirm ? new URL(site.wwwroot).host : undefined,
       signal,
     });
     return this.storeVerified(site, token);
@@ -242,6 +246,10 @@ export class Service {
     const info = await this.siteInfoWith(site, token);
     await this.tokens.set(site, token);
     this.forget(site);
+    if (!site.confirmedAt) {
+      site = { ...site, confirmedAt: new Date().toISOString() };
+      await this.sites.update(site);
+    }
     return { site, info };
   }
 
@@ -372,8 +380,8 @@ export class Service {
     const hits = courses.filter((c) => words.every((w) => fold(`${c.fullname} ${c.shortname}`).includes(w)));
     if (hits.length === 1) return hits[0]!.id;
     const list = (cs: typeof courses) => cs.slice(0, 10).map((c) => `[${c.id}] ${c.fullname} (${c.shortname})`).join('; ');
-    if (hits.length > 1) throw new ReasonError('ambiguous-course', `Several courses match "${q}": ${list(hits)}. Give the course id.`);
-    throw new ReasonError('unknown-course', `No course matches "${q}". The student's courses: ${list(courses)}${courses.length > 10 ? '; …' : ''}.`);
+    if (hits.length > 1) throw new ReasonError('ambiguous-course', `Several courses match "${q}": ${list(hits)}. Give the course id.`, true);
+    throw new ReasonError('unknown-course', `No course matches "${q}". The student's courses: ${list(courses)}${courses.length > 10 ? '; …' : ''}.`, true);
   }
 
   async courseContents(alias: string | undefined, courseId: number, opts: { section?: number; includeFiles?: boolean; refresh?: boolean } = {}) {
@@ -597,6 +605,7 @@ export class Service {
         names.length
           ? `No file named "${ref.file}" in ${where}. Files there: ${names.slice(0, 20).map((n) => `"${n}"`).join(', ')}${names.length > 20 ? ', …' : ''}.`
           : `There are no files in ${where}. The listing tools (get_course_item, get_submission_status) show each file with its area.`,
+        names.length > 0,
       );
     }
     return { site, courseId, entry };
@@ -840,6 +849,7 @@ export class Service {
       'item-unavailable',
       `Item ${cmid} is not available to this account on ${site.alias}: it may not exist, be hidden, or still be locked by a ` +
         `restriction (shown as "not available yet" in get_course_contents). ${why}`,
+      why.startsWith('Moodle said'),
     );
   }
 

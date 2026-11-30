@@ -2,6 +2,19 @@
   "name": "moodle-study-mcp",
   "version": "0.0.21",
   "description": "Local, read-only MCP server for the Moodle™ LMS — courses, deadlines, assignments and grades for students.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "moodle",
+    "lms",
+    "student",
+    "claude",
+    "read-only"
+  ],
+  "author": {
+    "name": "Sevthered",
+    "url": "https://github.com/Sevthered"
+  },
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -23,7 +36,8 @@
     "dist",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "README.md"
+    "README.md",
+    "npm-shrinkwrap.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

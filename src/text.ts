@@ -23,7 +23,7 @@ export function htmlToText(html: unknown): string {
     .replace(/<a\b[^>]*?href\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a\s*>/gi, (_m, _q, href: string, inner: string) => {
       const label = decodeEntities(stripTags(inner)).trim();
       // Moodle rewrites embedded files to the token-only web-service path; the plain path opens in a signed-in browser.
-      const url = decodeEntities(href).trim().replace('/webservice/pluginfile.php/', '/pluginfile.php/');
+      const url = decodeEntities(href).trim().replace('/webservice/pluginfile.php/', '/pluginfile.php/').replace(/\/tokenpluginfile\.php\/[A-Za-z0-9]+\//, '/pluginfile.php/');
       return label && label !== url ? `${label} (${url})` : url;
     })
     .replace(/<img\b[^>]*?alt\s*=\s*(["'])(.*?)\1[^>]*>/gi, (_m, _q, alt: string) => (alt.trim() ? `[image: ${alt.trim()}]` : ''))

@@ -323,7 +323,7 @@ describe('MCP server', () => {
     ['launch cookie only (Moodle 4.5+, forced SAML2)', { typeoflogin: 1, ignoreReferer: true, skipTestSession: true }],
   ] as const)('typeoflogin=1 headless Chrome login: %s', async (_name, opts) => {
     await restartMoodle(opts);
-    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 30_000 });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 30_000 });
     await call('add_site', { url: moodle.wwwroot });
     const r = await call('login');
     expect(r.isError, text(r)).toBeFalsy();
@@ -332,7 +332,7 @@ describe('MCP server', () => {
 
   it.skipIf(!hasChrome())('typeoflogin=1 with no layer available times out and points to --paste', async () => {
     await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true, skipTestSession: true });
-    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 4_000 });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 4_000 });
     await call('add_site', { url: moodle.wwwroot });
     const r = await call('login');
     expect(r.isError).toBe(true);
@@ -341,7 +341,7 @@ describe('MCP server', () => {
 
   it.skipIf(!hasChrome())('typeoflogin=1 fails at once when a policy page comes between login and launch.php', async () => {
     await restartMoodle({ typeoflogin: 1, policyPage: true });
-    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, timeoutMs: 30_000 });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 30_000 });
     await call('add_site', { url: moodle.wwwroot });
     const started = Date.now();
     const r = await call('login');
@@ -353,8 +353,48 @@ describe('MCP server', () => {
     expect(again.isError, text(again)).toBeFalsy();
   });
 
+  it('asks for confirmation in the browser only before the first sign-in to a site added by URL', async () => {
+    const hosts: Array<string | undefined> = [];
+    browserLogin = async (opts) => (hosts.push(opts.confirmHost), FAKE_TOKEN);
+    await call('add_site', { url: moodle.wwwroot });
+    expect((await call('login')).isError).toBeFalsy();
+    expect((await call('login')).isError).toBeFalsy();
+    // Added again by URL (the record of the earlier sign-in is kept), and with the token gone.
+    await call('add_site', { url: moodle.wwwroot });
+    tokens.items.clear();
+    expect((await call('login')).isError).toBeFalsy();
+    expect(hosts).toEqual([new URL(moodle.wwwroot).host, undefined, undefined]);
+  });
+
+  it('does not ask for a site that already holds a token (signed in before this version)', async () => {
+    let host: string | undefined = 'unset';
+    browserLogin = async (opts) => ((host = opts.confirmHost), FAKE_TOKEN);
+    await call('add_site', { url: moodle.wwwroot });
+    tokens.items.set(moodle.wwwroot, FAKE_TOKEN);
+    expect((await call('login')).isError).toBeFalsy();
+    expect(host).toBeUndefined();
+  });
+
+  it.skipIf(!hasChrome())('"No, close" on the site check page stops the sign-in before the site loads', async () => {
+    browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, confirmClick: 'no', timeoutMs: 30_000 });
+    await call('add_site', { url: moodle.wwwroot });
+    const r = await call('login');
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(new RegExp(`clicked "No, close" for ${new URL(moodle.wwwroot).host.replace(/[.]/g, '\\.')}[^]*Do not call login for this site again unless the student asks`));
+    expect(tokens.items.has(moodle.wwwroot)).toBe(false);
+  });
+
+  it.skipIf(!hasChrome())('no answer on the site check page counts as "No" when the sign-in time runs out', async () => {
+    browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, timeoutMs: 1_500 });
+    await call('add_site', { url: moodle.wwwroot });
+    const r = await call('login');
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/did not confirm .* \(no answer, or the window was closed\), so the browser did not open it\. Call login again only if the student asks/);
+    expect(tokens.items.has(moodle.wwwroot)).toBe(false);
+  });
+
   it.skipIf(!hasChrome())('captures the token with a real (headless) Chrome through the fake SSO', async () => {
-    browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, timeoutMs: 30_000 });
+    browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, confirmClick: 'yes', timeoutMs: 30_000 });
     await call('add_site', { url: moodle.wwwroot });
     const r = await call('login');
     expect(r.isError).toBeFalsy();

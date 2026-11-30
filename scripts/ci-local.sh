@@ -6,6 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 step() { printf '\n== %s\n' "$*"; }
 
+step "one lockfile (npm-shrinkwrap.json ships with the package, so npx installs the tested tree)"
+test -f npm-shrinkwrap.json && test ! -e package-lock.json || { echo "expected npm-shrinkwrap.json and no package-lock.json"; exit 1; }
 step "install (clean)";  npm ci --no-audit --no-fund --silent
 step "typecheck";        npm run typecheck --silent
 step "tests";            npm test --silent
@@ -26,7 +28,7 @@ node scripts/bundle-smoke.mjs "$TMP/b" test/fixtures
 step "no secrets or personal data staged"
 # Tokens are 32 letters/digits, private tokens 64. Known fixture values, Moodle field names and
 # GitHub Actions pinned to a commit SHA (`uses: owner/action@<40 hex>`) are allowed.
-ADDED=$(git diff --cached -U0 -- . ':(exclude)package-lock.json' | grep -E '^\+' | sed -E 's/(uses: [A-Za-z0-9_./-]+@)[0-9a-f]{40}/\1SHA/' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE|submissiongroupmemberswhoneedtosubmit' || true)
+ADDED=$(git diff --cached -U0 -- . ':(exclude)npm-shrinkwrap.json' | grep -E '^\+' | sed -E 's/(uses: [A-Za-z0-9_./-]+@)[0-9a-f]{40}/\1SHA/' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE|submissiongroupmemberswhoneedtosubmit' || true)
 if printf '%s\n' "$ADDED" | grep -q -E '(^|[^A-Za-z0-9])[A-Za-z0-9]{32,}([^A-Za-z0-9]|$)'; then
   echo "staged diff contains a run of 32+ letters/digits — possible token"; exit 1
 fi
