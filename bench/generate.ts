@@ -137,7 +137,8 @@ export function generate(shape: SiteShape, opts: { now?: number; seed?: number; 
       const topic = TOPICS[(ci * 3 + si) % TOPICS.length]!;
       const modules = ss.modules.map((ms: ModuleShape, mi) => {
         const cm = ++cmid;
-        const instance = ++ctx;
+        // An assign activity's instance is its assignment id, as in Moodle.
+        const instance = ms.mod === 'assign' ? ++assignId : ++ctx;
         const label = MOD_LABEL[ms.mod] ?? 'Activity';
         const name = fit(`${label} ${si}.${mi + 1}: ${topic}`, ms.name_len, `n${cm}`);
         ds.cms.set(cm, { id: cm, course: id, modname: ms.mod, instance, name, section: si + 1, sectionnum: si, groupmode: 0, completion: 1 });
@@ -184,7 +185,7 @@ export function generate(shape: SiteShape, opts: { now?: number; seed?: number; 
 
         if (ms.mod === 'assign') {
           const a = assignShapes.shift() ?? { intro_len: 400, intro_files: 0, due_in_days: 14 };
-          const aid = ++assignId;
+          const aid = instance;
           const due = a.due_in_days === null ? 0 : now + a.due_in_days * DAY + 23 * 3600 - (now % DAY);
           const attachments = Array.from({ length: a.intro_files }, (_, k) => {
             const filename = `brief-${aid}${k ? `-${k}` : ''}.pdf`;

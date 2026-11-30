@@ -60,6 +60,12 @@ describe('bench site (generated from a shape)', () => {
     expect(JSON.stringify(r)).toContain('Page 1');
   });
 
+  it('resolves an assignment by cmid like Moodle (instance = assignment id)', async () => {
+    const a = site.data.courses.flatMap((c) => c.assignments)[0]!;
+    const r = await service.submissionStatus(undefined, { cmid: a.cmid as number });
+    expect(r).toBeTruthy();
+  });
+
   it('builds five scenarios with real checks: an empty run fails every one', () => {
     const list = scenarios(site.data);
     expect(list.map((x) => x.id)).toEqual(['due-week', 'prepare-assignment', 'grades', 'download-topic', 'study-pdf']);
