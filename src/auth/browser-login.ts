@@ -4,6 +4,7 @@ import path from 'node:path';
 import { decodeAppToken, launchUrl, newPassport } from './apptoken.js';
 import { log } from '../log.js';
 import { redact } from '../redact.js';
+import { ReasonError } from '../errors.js';
 
 export interface BrowserLoginOptions {
   wwwroot: string;
@@ -119,7 +120,7 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       context = await launch('msedge');
     } catch {
       removeProfile(profile);
-      throw new Error(
+      throw new ReasonError('no-browser', 
         `Could not start Google Chrome or Microsoft Edge (${redact((chromeErr as Error).message.split('\n')[0] ?? '')}). ` +
           'Install one of them, or sign in from a terminal (run "moodle-study-mcp help" to see how).',
       );

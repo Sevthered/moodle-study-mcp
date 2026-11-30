@@ -1,6 +1,7 @@
 import { envSuffix, normalizeWwwroot, type Site } from '../config/sites.js';
 import { envSetting } from '../config/env.js';
 import { log } from '../log.js';
+import { ReasonError } from '../errors.js';
 
 const SERVICE = 'moodle-study-mcp';
 
@@ -113,7 +114,7 @@ export class OsTokenStore implements TokenStore {
     try {
       return await entry.deleteCredential();
     } catch (err) {
-      throw new Error(`The OS keychain did not delete the token (${(err as Error)?.message ?? err}).`);
+      throw new ReasonError('keychain-delete-failed', `The OS keychain did not delete the token (${(err as Error)?.message ?? err}).`);
     }
   }
 }

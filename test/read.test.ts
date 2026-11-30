@@ -303,7 +303,8 @@ describe('read_file', () => {
     }
     const log = lines.join('');
     expect(log).toMatch(/tool read_file: error in \d+ ms/);
-    expect(log).toMatch(/tool error: Error/);
+    expect(log).toContain('tool error: old-office-format');
+    expect(log).toContain('tool error: file-not-listed');
     for (const s of ['old.doc', 'nope', 'latex', 'notes.pdf', 'Matem']) expect(log).not.toContain(s);
   });
 

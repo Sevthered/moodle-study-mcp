@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ReasonError } from '../errors.js';
 
 /**
  * Saving a downloaded course file: a sanitised name inside the download folder, written to a
@@ -110,7 +111,7 @@ async function makeDirs(root: string, segments: string[], created: string[]): Pr
   let dir = root;
   for (const seg of segments) {
     const next = path.resolve(dir, seg);
-    if (path.dirname(next) !== dir || !inside(root, next)) throw new Error(OUTSIDE);
+    if (path.dirname(next) !== dir || !inside(root, next)) throw new ReasonError('outside-download-folder', OUTSIDE);
     try {
       await fs.mkdir(next);
       created.push(next);
@@ -118,7 +119,7 @@ async function makeDirs(root: string, segments: string[], created: string[]): Pr
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
     const st = await fs.lstat(next);
-    if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(OUTSIDE);
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new ReasonError('outside-download-folder', OUTSIDE);
     dir = next;
   }
   return dir;
@@ -138,7 +139,7 @@ export async function saveDownload(req: SaveRequest): Promise<SaveResult> {
   if (req.createRoot) await fs.mkdir(req.root, { recursive: true });
   const rootStat = await statOrNull(req.root);
   if (!rootStat?.isDirectory()) {
-    throw new Error('The download folder set in the extension settings does not exist. Create it, or choose another one.');
+    throw new ReasonError('download-folder-missing', 'The download folder set in the extension settings does not exist. Create it, or choose another one.');
   }
   const root = await fs.realpath(req.root);
   const rel = [sanitiseSegment(req.segments.course, 'course'), ...sanitiseRelative(req.segments.file, req.segments.mimetype)];
@@ -172,7 +173,7 @@ async function saveInto(req: SaveRequest, dir: string, name: string): Promise<Sa
   try {
     ({ bytes } = await req.fetch(async (chunk) => {
       if (req.size !== null && bytes + chunk.byteLength > req.size) {
-        throw new Error('Moodle sent more data than the file size it listed; nothing was saved.');
+        throw new ReasonError('size-mismatch', 'Moodle sent more data than the file size it listed; nothing was saved.');
       }
       bytes += chunk.byteLength;
       await fh.write(chunk);
@@ -213,7 +214,7 @@ async function saveInto(req: SaveRequest, dir: string, name: string): Promise<Sa
   } finally {
     await fs.rm(part, { force: true });
   }
-  if (final === null) throw new Error('Too many files with that name in the download folder; nothing was saved.');
+  if (final === null) throw new ReasonError('name-collisions', 'Too many files with that name in the download folder; nothing was saved.');
   await markFromInternet(final, req.origin);
   return { path: final, bytes, already: false };
 }

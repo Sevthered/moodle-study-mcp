@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { DocKind } from './extract.js';
 import { PAGE, type UnitName } from './paging.js';
+import { ReasonError } from '../errors.js';
 
 export const UNIT_NAMES: Record<DocKind, UnitName> = {
   pdf: PAGE,
@@ -30,12 +31,12 @@ export function docKind(name: string, mimetype: string): DocKind {
   if (['pptx', 'pptm', 'ppsx', 'potx'].includes(ext) || mimetype.includes('presentationml')) return 'pptx';
   if (['xlsx', 'xlsm', 'xltx'].includes(ext) || mimetype.includes('spreadsheetml')) return 'xlsx';
   if (['doc', 'xls', 'ppt', 'pps', 'rtf', 'odt', 'ods', 'odp'].includes(ext)) {
-    throw new Error(`read_file cannot read .${ext} files (an older or other office format). Use download_file and open it on the computer.`);
+    throw new ReasonError('old-office-format', `read_file cannot read .${ext} files (an older or other office format). Use download_file and open it on the computer.`);
   }
   if (ext === 'zip' || mimetype === 'application/zip') return 'zip';
   if (TEXT_EXT.has(ext) || TEXT_MIME.test(mimetype)) return 'text';
   if (mimetype.startsWith('image/')) {
-    throw new Error('read_file cannot read images yet. Use download_file, then drag the image into the chat.');
+    throw new ReasonError('image-not-readable', 'read_file cannot read images yet. Use download_file, then drag the image into the chat.');
   }
-  throw new Error(`read_file cannot read this kind of file (${ext ? `.${ext}` : mimetype || 'unknown type'}). Use download_file and open it on the computer.`);
+  throw new ReasonError('unsupported-file-type', `read_file cannot read this kind of file (${ext ? `.${ext}` : mimetype || 'unknown type'}). Use download_file and open it on the computer.`);
 }

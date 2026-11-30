@@ -3,6 +3,7 @@ import path from 'node:path';
 import { log } from '../log.js';
 
 import { envSetting } from '../config/env.js';
+import { ReasonError } from '../errors.js';
 
 export { envSetting };
 
@@ -20,7 +21,7 @@ export interface DownloadSettings {
 export function downloadSettings(env: NodeJS.ProcessEnv = process.env): DownloadSettings {
   const custom = envSetting('MOODLE_DOWNLOAD_DIR', env);
   if (custom !== undefined && !path.isAbsolute(custom)) {
-    throw new Error('The download folder setting must be an absolute path. Change it in the extension settings.');
+    throw new ReasonError('download-dir-not-absolute', 'The download folder setting must be an absolute path. Change it in the extension settings.');
   }
   let mb = DEFAULT_MAX_DOWNLOAD_MB;
   const raw = envSetting('MOODLE_MAX_DOWNLOAD_MB', env);

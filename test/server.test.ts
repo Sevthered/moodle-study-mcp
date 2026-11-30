@@ -176,6 +176,7 @@ describe('MCP server', () => {
       await run('download_file', { cmid: 502, file: 'syllabus.pdf' }); // already there
       await run('download_file', { cmid: 507, file: 'elsewhere.pdf' }); // refused
       await run('download_file', { cmid: 507, file: 'gone.pdf' }); // 404
+      await run('download_file', { cmid: 507, file: 'private-unlisted.pdf' }); // not listed
       await run('read_file', { cmid: 509, file: 'notes.pdf' });
       await run('read_file', { cmid: 509, file: 'locked.pdf' }); // refused
       await run('read_file', { cmid: 507, file: 'gone.pdf' }); // 404
@@ -205,6 +206,11 @@ describe('MCP server', () => {
     expect(log).not.toContain('notes.pdf');
     expect(log).not.toContain('syllabus');
     expect(log).toMatch(/tool get_course_item: error in \d+ ms/);
+    // Failures carry a name-free reason: enough to diagnose from the log alone.
+    expect(log).toContain('tool error: file-not-listed');
+    expect(log).toContain('tool error: FileGoneError');
+    expect(log).not.toContain('private-unlisted');
+    expect(log).not.toContain('tool error: unclassified');
     expect(log).toMatch(/tool add_site: refused \(secret-shaped argument\)/);
     expect(log).not.toMatch(/tool [a-z_]+:.*course_id|cmid=/);
     const all = outputs.join('\n') + '\n' + stderr.join('');

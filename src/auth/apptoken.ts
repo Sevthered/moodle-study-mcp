@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { ReasonError } from '../errors.js';
 
 const TOKEN_RE = /^[a-zA-Z0-9]{32}$/;
 
@@ -23,18 +24,18 @@ export function launchUrl(wwwroot: string, passport: string, confirmed = false):
  */
 export function decodeAppToken(launch: string, wwwroots: string[], passport: string): string {
   const m = /^[a-z][a-z0-9+.-]*:\/\/token=(.+)$/i.exec(launch.trim());
-  if (!m) throw new Error('Not a Moodle app-launch URL (expected <scheme>://token=…).');
+  if (!m) throw new ReasonError('bad-launch-url', 'Not a Moodle app-launch URL (expected <scheme>://token=…).');
   let decoded: string;
   try {
     decoded = Buffer.from(decodeURIComponent(m[1]!), 'base64').toString('utf8');
   } catch {
-    throw new Error('The app-launch URL is not valid base64.');
+    throw new ReasonError('bad-launch-url', 'The app-launch URL is not valid base64.');
   }
   const [signature, token] = decoded.split(':::');
   const expected = wwwroots.filter(Boolean).map((w) => crypto.createHash('md5').update(w + passport).digest('hex'));
   if (!signature || !expected.includes(signature)) {
-    throw new Error('Signature check failed: this launch URL was not issued for this site and login attempt.');
+    throw new ReasonError('launch-signature-mismatch', 'Signature check failed: this launch URL was not issued for this site and login attempt.');
   }
-  if (!token || !TOKEN_RE.test(token)) throw new Error('The app-launch URL does not carry a valid token.');
+  if (!token || !TOKEN_RE.test(token)) throw new ReasonError('bad-launch-url', 'The app-launch URL does not carry a valid token.');
   return token;
 }

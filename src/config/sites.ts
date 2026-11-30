@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { configDir } from './paths.js';
 import type { LoginMethod } from '../presets.js';
+import { ReasonError } from '../errors.js';
 
 export interface Site {
   alias: string;
@@ -32,13 +33,13 @@ export function normalizeWwwroot(input: string): string {
     url = new URL(input.trim());
   } catch {
     // The input is not echoed: a mistaken paste could be a secret.
-    throw new Error('Not a valid URL. Give the site root, e.g. https://moodle.example.edu');
+    throw new ReasonError('bad-url', 'Not a valid URL. Give the site root, e.g. https://moodle.example.edu');
   }
   const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
-    throw new Error('Moodle site URL must use https.');
+    throw new ReasonError('not-https', 'Moodle site URL must use https.');
   }
-  if (url.search || url.hash) throw new Error('Give the site root URL, without ?query or #fragment.');
+  if (url.search || url.hash) throw new ReasonError('url-has-query', 'Give the site root URL, without ?query or #fragment.');
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
 }
 
@@ -89,11 +90,11 @@ export class SiteStore {
   /** Resolves an alias (or the default site) to a configured site. */
   async resolve(alias?: string): Promise<Site> {
     const config = await this.load();
-    if (config.sites.length === 0) throw new Error('No Moodle site configured yet. Add one with add_site.');
+    if (config.sites.length === 0) throw new ReasonError('no-sites', 'No Moodle site configured yet. Add one with add_site.');
     const wanted = alias ?? config.defaultSite ?? (config.sites.length === 1 ? config.sites[0]!.alias : undefined);
-    if (!wanted) throw new Error(`Several sites configured; pass site (one of: ${config.sites.map((s) => s.alias).join(', ')}).`);
+    if (!wanted) throw new ReasonError('site-required', `Several sites configured; pass site (one of: ${config.sites.map((s) => s.alias).join(', ')}).`);
     const site = config.sites.find((s) => s.alias === wanted);
-    if (!site) throw new Error(`Unknown site "${wanted}". Configured: ${config.sites.map((s) => s.alias).join(', ')}.`);
+    if (!site) throw new ReasonError('unknown-site', `Unknown site "${wanted}". Configured: ${config.sites.map((s) => s.alias).join(', ')}.`);
     return site;
   }
 
@@ -110,13 +111,13 @@ export class SiteStore {
     const config = await this.load();
     const clash = config.sites.find((s) => s.alias === site.alias && s.wwwroot !== site.wwwroot);
     if (clash) {
-      throw new Error(
+      throw new ReasonError('alias-taken', 
         `Alias "${site.alias}" is already used by ${clash.wwwroot}. Choose another alias, or remove that site first (remove_site ${site.alias}).`,
       );
     }
     const envClash = config.sites.find((s) => s.wwwroot !== site.wwwroot && envSuffix(s.alias) === envSuffix(site.alias));
     if (envClash) {
-      throw new Error(
+      throw new ReasonError('alias-env-clash', 
         `Alias "${site.alias}" is too close to "${envClash.alias}": both map to the environment variable MOODLE_TOKEN_${envSuffix(site.alias)}. Choose another alias.`,
       );
     }
@@ -150,7 +151,7 @@ export class SiteStore {
   private async removeNow(alias: string): Promise<Site> {
     const config = await this.load();
     const site = config.sites.find((s) => s.alias === alias);
-    if (!site) throw new Error(`Unknown site "${alias}".`);
+    if (!site) throw new ReasonError('unknown-site', `Unknown site "${alias}".`);
     const sites = config.sites.filter((s) => s.alias !== alias);
     await this.save({ ...config, sites, defaultSite: config.defaultSite === alias ? sites[0]?.alias : config.defaultSite });
     return site;

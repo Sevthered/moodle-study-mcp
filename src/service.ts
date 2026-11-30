@@ -38,6 +38,7 @@ import {
   type Deadline,
 } from './study/project.js';
 import { clip, htmlToText } from './text.js';
+import { ReasonError } from './errors.js';
 
 export interface ServiceDeps {
   sites?: SiteStore;
@@ -139,22 +140,22 @@ export class Service {
     let alias = input.alias;
     if (input.preset) {
       preset = PRESETS[input.preset];
-      if (!preset) throw new Error(`Unknown preset "${input.preset}". Known: ${Object.keys(PRESETS).join(', ')}.`);
+      if (!preset) throw new ReasonError('unknown-preset', `Unknown preset "${input.preset}". Known: ${Object.keys(PRESETS).join(', ')}.`);
       const year = input.year ?? currentAcademicYear();
-      if (!isAcademicYear(year)) throw new Error(`year must look like 2026-27, got "${year}".`);
+      if (!isAcademicYear(year)) throw new ReasonError('bad-year', `year must look like 2026-27, got "${year}".`);
       wwwroot = preset.urlFor(year);
       alias ??= year;
     } else if (input.url) {
       wwwroot = normalizeWwwroot(input.url);
     } else {
-      throw new Error('Give either url or preset.');
+      throw new ReasonError('bad-add-site-args', 'Give either url or preset.');
     }
     alias ??= aliasFor(wwwroot);
-    if (!/^[a-z0-9][a-z0-9._-]{0,40}$/i.test(alias)) throw new Error('alias may use letters, digits, ".", "_" and "-" only.');
+    if (!/^[a-z0-9][a-z0-9._-]{0,40}$/i.test(alias)) throw new ReasonError('bad-alias', 'alias may use letters, digits, ".", "_" and "-" only.');
 
     const pc = await getPublicConfig(wwwroot, this.fetch);
     if (!pc.enablewebservices || !pc.enablemobilewebservice) {
-      throw new Error(`${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
+      throw new ReasonError('mobile-service-off', `${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
     }
     const canonical = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || wwwroot);
     const methods = loginMethodsFor(pc.typeoflogin, preset?.id);
@@ -181,7 +182,7 @@ export class Service {
     try {
       tokenDeleted = await this.deleteToken(site);
     } catch (err) {
-      throw new Error(`${(err as Error).message} ${site.alias} was kept, so you can try remove_site again.`);
+      throw new ReasonError('remove-site-failed', `${(err as Error).message} ${site.alias} was kept, so you can try remove_site again.`);
     }
     await this.sites.remove(site.alias);
     this.forget(site);
@@ -218,7 +219,7 @@ export class Service {
   async login(alias: string | undefined, signal?: AbortSignal) {
     const { site, pc } = await this.loginOptions(await this.sites.resolve(alias));
     if (!site.loginMethods.includes('browser')) {
-      throw new Error(`${site.alias} does not support browser login. ${otherLogins(site)}`);
+      throw new ReasonError('login-method-unsupported', `${site.alias} does not support browser login. ${otherLogins(site)}`);
     }
     const token = await this.browserLogin({
       wwwroot: site.wwwroot,
@@ -354,7 +355,7 @@ export class Service {
     const raw = await this.read<unknown>(site, TTL.contents, 'core_course_get_contents', { courseid: courseId, options }, opts.refresh);
     const sections = projectSections(raw, { description: opts.section !== undefined, files: !!opts.includeFiles });
     if (opts.section !== undefined && sections.length === 0) {
-      throw new Error(`Course ${courseId} has no section ${opts.section}. Call get_course_contents without section to see the outline.`);
+      throw new ReasonError('no-such-section', `Course ${courseId} has no section ${opts.section}. Call get_course_contents without section to see the outline.`);
     }
     const course = (await this.courseNames(site)).get(courseId) ?? null;
     return { site, courseId, course, sections };
@@ -463,9 +464,9 @@ export class Service {
     const site = await this.sites.resolve(alias);
     let assignId = ref.assignmentId;
     if (assignId === undefined) {
-      if (ref.cmid === undefined) throw new Error('Give assignment_id (from list_assignments) or cmid (from deadlines or course contents).');
+      if (ref.cmid === undefined) throw new ReasonError('missing-assignment-ref', 'Give assignment_id (from list_assignments) or cmid (from deadlines or course contents).');
       const cm = await this.courseModule(site, ref.cmid, refresh);
-      if (cm.modname !== 'assign') throw new Error(`Item ${ref.cmid} is a ${String(cm.modname)}, not an assignment. Use get_course_item for it.`);
+      if (cm.modname !== 'assign') throw new ReasonError('not-an-assignment', `Item ${ref.cmid} is a ${String(cm.modname)}, not an assignment. Use get_course_item for it.`);
       assignId = Number(cm.instance);
     }
     // No userid: Moodle then answers for the signed-in student only.
@@ -524,7 +525,7 @@ export class Service {
         entries = introFileEntries(findModuleRecord(detail, modname, ref.cmid));
       }
     } else {
-      if (modname !== 'assign') throw new Error(`Item ${ref.cmid} is a ${modname}, not an assignment: it has no ${ref.area} files. Use area "content" or "intro".`);
+      if (modname !== 'assign') throw new ReasonError('area-not-for-module', `Item ${ref.cmid} is a ${modname}, not an assignment: it has no ${ref.area} files. Use area "content" or "intro".`);
       const raw = await this.read<unknown>(site, TTL.grades, 'mod_assign_get_submission_status', { assignid: Number(cm.instance) }, refresh);
       entries = ref.area === 'submission' ? submissionFileEntries(raw) : feedbackFileEntries(raw);
     }
@@ -534,13 +535,13 @@ export class Service {
     const wanted = ref.file.normalize('NFC');
     const matches = listed.filter((f) => fileName(f).normalize('NFC') === wanted);
     if (new Set(matches.map((f) => String(f.fileurl))).size > 1) {
-      throw new Error(`Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so this tool cannot tell them apart. Open them in Moodle instead.`);
+      throw new ReasonError('ambiguous-file-name', `Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so this tool cannot tell them apart. Open them in Moodle instead.`);
     }
     const entry = matches[0];
     if (!entry) {
       const names = listed.map(fileName);
       const where = `item ${ref.cmid} (area "${ref.area}")`;
-      throw new Error(
+      throw new ReasonError('file-not-listed', 
         names.length
           ? `No file named "${ref.file}" in ${where}. Files there: ${names.slice(0, 20).map((n) => `"${n}"`).join(', ')}${names.length > 20 ? ', …' : ''}.`
           : `There are no files in ${where}. The listing tools (get_course_item, get_submission_status) show each file with its area.`,
@@ -552,12 +553,12 @@ export class Service {
   /** Checks shared by download_file and read_file, before any file request. */
   private async downloadable(site: Site, entry: Record<string, unknown>): Promise<void> {
     if (!(await this.siteInfo(site)).downloadfiles) {
-      throw new Error(`${site.alias} does not allow downloading files through the Moodle app, so this tool cannot fetch them. Open the file in Moodle instead.`);
+      throw new ReasonError('downloads-disabled', `${site.alias} does not allow downloading files through the Moodle app, so this tool cannot fetch them. Open the file in Moodle instead.`);
     }
     if (entry.isexternalfile === true || entry.isexternalfile === 1) {
-      throw new Error('That file is stored in an external repository, not in Moodle; open it in Moodle instead.');
+      throw new ReasonError('external-file', 'That file is stored in an external repository, not in Moodle; open it in Moodle instead.');
     }
-    if (typeof entry.fileurl !== 'string' || !entry.fileurl) throw new Error('Moodle listed that file without a download address.');
+    if (typeof entry.fileurl !== 'string' || !entry.fileurl) throw new ReasonError('no-file-url', 'Moodle listed that file without a download address.');
   }
 
   /**
@@ -572,7 +573,7 @@ export class Service {
     const kind = docKind(name, typeof entry.mimetype === 'string' ? entry.mimetype : '');
     const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
     if (size !== null && size > READ_MAX_BYTES) {
-      throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB; read_file reads files up to ${READ_MAX_BYTES / 1_048_576} MB. Use download_file instead.`);
+      throw new ReasonError('over-read-limit', `The file is ${(size / 1_048_576).toFixed(1)} MB; read_file reads files up to ${READ_MAX_BYTES / 1_048_576} MB. Use download_file instead.`);
     }
     const key = `${site.wwwroot}|read|${String(entry.fileurl)}|${String(entry.timemodified)}|${String(size)}`;
     return { site, entry, name, kind, key, client: await this.client(site) };
@@ -592,7 +593,7 @@ export class Service {
       });
     } catch (err) {
       // The listing gave no size, or a wrong one.
-      if (err instanceof FileTooLargeError) throw new Error(`The file is over the ${READ_MAX_BYTES / 1_048_576} MB that read_file reads. Use download_file instead.`);
+      if (err instanceof FileTooLargeError) throw new ReasonError('over-read-limit', `The file is over the ${READ_MAX_BYTES / 1_048_576} MB that read_file reads. Use download_file instead.`);
       throw err;
     }
     const bytes = new Uint8Array(size);
@@ -672,7 +673,7 @@ export class Service {
     const size = typeof entry.filesize === 'number' && entry.filesize >= 0 ? entry.filesize : null;
     const limitMb = Math.round(settings.maxBytes / 1_048_576);
     if (size !== null && size > settings.maxBytes) {
-      throw new Error(`The file is ${(size / 1_048_576).toFixed(1)} MB, over the ${limitMb} MB limit (change it in the extension settings). Nothing was saved.`);
+      throw new ReasonError('over-download-limit', `The file is ${(size / 1_048_576).toFixed(1)} MB, over the ${limitMb} MB limit (change it in the extension settings). Nothing was saved.`);
     }
     const modified = typeof entry.timemodified === 'number' && entry.timemodified > 0 ? entry.timemodified : null;
     const course = (await this.courseIndex(site)).get(courseId)?.shortname || `course-${courseId}`;
@@ -742,7 +743,7 @@ export class Service {
       return cm;
     } catch (err) {
       if (!(err instanceof MoodleError)) throw err;
-      throw new Error(
+      throw new ReasonError('item-unavailable', 
         `Item ${cmid} is not available to this account on ${site.alias}: it may not exist, be hidden, or still be locked by a ` +
           `restriction (shown as "not available yet" in get_course_contents). Moodle said: ${err.message}`,
       );

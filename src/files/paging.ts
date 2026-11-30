@@ -4,6 +4,7 @@
  * pages without text are never skipped silently.
  */
 import type { PageKind } from './extract.js';
+import { ReasonError } from '../errors.js';
 
 export interface ReadPage {
   text: string;
@@ -60,11 +61,11 @@ export type NextCall = (args: { pages: string; offset?: number }) => string;
 export function parsePages(spec: string | undefined, total: number, unit: UnitName = PAGE): { from: number; to: number } {
   if (spec === undefined || spec.trim() === '') return { from: 1, to: total };
   const m = /^\s*(\d+)\s*(?:[-–]\s*(\d+)?\s*)?$/.exec(spec);
-  if (!m) throw new Error(`pages must look like "7" or "7-12", got "${spec}".`);
+  if (!m) throw new ReasonError('bad-pages', `pages must look like "7" or "7-12", got "${spec}".`);
   const from = Number(m[1]);
   const to = m[2] !== undefined ? Number(m[2]) : spec.includes('-') || spec.includes('–') ? total : from;
-  if (from < 1 || to < from) throw new Error(`pages "${spec}" is not a valid range.`);
-  if (from > total) throw new Error(`The file has ${total} ${total === 1 ? unit.one : unit.many}; ${unit.one} ${from} does not exist.`);
+  if (from < 1 || to < from) throw new ReasonError('bad-page-range', `pages "${spec}" is not a valid range.`);
+  if (from > total) throw new ReasonError('page-out-of-range', `The file has ${total} ${total === 1 ? unit.one : unit.many}; ${unit.one} ${from} does not exist.`);
   return { from, to: Math.min(to, total) };
 }
 
@@ -111,7 +112,7 @@ export function renderWindow(name: string, pages: ReadPage[], req: WindowRequest
   const offset = req.offset ?? 0;
   const first = pages[from - 1]!;
   if (offset !== 0 && (offset < 0 || offset >= first.text.length)) {
-    throw new Error(`offset ${offset} is outside ${unit.one} ${from}. Use the offset a previous read_file call gave, or leave it out.`);
+    throw new ReasonError('bad-offset', `offset ${offset} is outside ${unit.one} ${from}. Use the offset a previous read_file call gave, or leave it out.`);
   }
 
   // The header, notes and closing line take at most FRAME characters; the pages get the rest.

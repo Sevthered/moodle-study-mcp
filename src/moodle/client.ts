@@ -2,6 +2,7 @@ import { isAllowed } from './allowlist.js';
 import { AuthExpiredError, FileGoneError, FileTooLargeError, HttpError, MoodleError, NotAllowedError } from './errors.js';
 import { Limiter } from './limiter.js';
 import { log } from '../log.js';
+import { ReasonError } from '../errors.js';
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -246,7 +247,7 @@ export class MoodleClient {
         if (r.kind === 'done') return r.result;
         if (r.kind === 'retry') {
           await this.retryOrThrow(attempt, r.status, r.retryAfter, 'file download');
-          if (opts.signal?.aborted) throw new Error('Download cancelled.');
+          if (opts.signal?.aborted) throw new ReasonError('cancelled', 'Download cancelled.');
           continue;
         }
         // Moodle answers errors as HTTP 200 + JSON, without Content-Disposition.

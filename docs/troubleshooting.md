@@ -52,7 +52,8 @@ call.
 
 - Claude Desktop logs: `~/Library/Logs/Claude/` on macOS (`main.log`, and the `mcp-server-…` log
   for this extension); on Windows, the `logs` folder of Claude Desktop's data folder. The server's
-  own lines start with `[moodle-study-mcp]` and record tool names, outcomes, timings and counts.
+  own lines start with `[moodle-study-mcp]` and record tool names, outcomes, timings and counts;
+  a failed call adds a short reason such as `tool error: file-not-listed`, never a file name.
   The `mcp-server-…` log also holds the conversation with the server, course content included.
 - `npx moodle-study-mcp status` checks your sign-in; `npx moodle-study-mcp smoke` runs a read-only
   end-to-end check that prints counts only.
