@@ -119,6 +119,7 @@ const SERVED: Record<string, { size: number; mimetype: string }> = {
   '7/mod_resource/intro/notes.pdf': { size: 1200, mimetype: 'application/pdf' },
   '8/mod_folder/content/0/week1/lab.pdf': { size: 5000, mimetype: 'application/pdf' },
   '8/mod_folder/content/0/CON.txt': { size: 10, mimetype: 'text/plain' },
+  '8/mod_folder/content/0/accent.txt': { size: 10, mimetype: 'text/plain' },
   '8/mod_folder/content/0/gone.pdf': { size: 100, mimetype: 'application/pdf' },
   '10/mod_assign/introattachment/0/sheet1.pdf': { size: 1000, mimetype: 'application/pdf' },
   '10/assignsubmission_file/submission_files/1/answers.pdf': { size: 3000, mimetype: 'application/pdf' },
@@ -182,6 +183,8 @@ function contents(wwwroot: string) {
           contents: [
             { type: 'file', filename: 'lab.pdf', filepath: '/week1/', filesize: 5000, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/week1/lab.pdf?forcedownload=1'), isexternalfile: false },
             { type: 'file', filename: 'CON.txt', filepath: '/', filesize: 10, mimetype: 'text/plain', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/CON.txt?forcedownload=1') },
+            // Decomposed (NFD) name, as some Moodle sites store accented names: "programació.txt".
+            { type: 'file', filename: 'programacio\u0301.txt', filepath: '/', filesize: 10, mimetype: 'text/plain', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/accent.txt?forcedownload=1') },
             { type: 'file', filename: 'gone.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/gone.pdf') },
             { type: 'file', filename: 'cloud.pdf', filepath: '/', filesize: 100, mimetype: 'application/pdf', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/cloud.pdf'), isexternalfile: true },
             { type: 'file', filename: 'huge.zip', filepath: '/', filesize: 600 * 1_048_576, mimetype: 'application/zip', timemodified: T, fileurl: pf(wwwroot, '8/mod_folder/content/0/huge.zip') },

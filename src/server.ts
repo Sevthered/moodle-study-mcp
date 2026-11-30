@@ -7,7 +7,7 @@ import { DATA_NOTE, READ, guarded, siteArg } from './tools/common.js';
 import { registerStudyTools } from './tools/study.js';
 import { registerFileTools } from './tools/files.js';
 
-export const VERSION = '0.0.17';
+export const VERSION = '0.0.18';
 
 const INSTRUCTIONS = `Read-only access to the student's Moodle: courses, course contents, deadlines, assignments, submission status and grades.
 - Start with list_sites. If no site is configured, call add_site with the address the student opens their Moodle at (e.g. https://moodle.example.edu); an institution preset is an optional shortcut.

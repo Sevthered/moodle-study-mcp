@@ -529,7 +529,10 @@ export class Service {
       entries = ref.area === 'submission' ? submissionFileEntries(raw) : feedbackFileEntries(raw);
     }
     const listed = entries.filter(isListedFile);
-    const matches = listed.filter((f) => fileName(f) === ref.file);
+    // Compare in one Unicode form: some sites store accented names decomposed (NFD), while a
+    // client types them composed (NFC); the two look identical but differ byte for byte.
+    const wanted = ref.file.normalize('NFC');
+    const matches = listed.filter((f) => fileName(f).normalize('NFC') === wanted);
     if (new Set(matches.map((f) => String(f.fileurl))).size > 1) {
       throw new Error(`Several different files are named "${ref.file}" in item ${ref.cmid} (area "${ref.area}"), so this tool cannot tell them apart. Open them in Moodle instead.`);
     }

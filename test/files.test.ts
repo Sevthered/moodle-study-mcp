@@ -147,6 +147,14 @@ describe('download_file', () => {
     expect(fs.readdirSync(path.join(downloads, 'ALG-1')).sort()).toEqual(['answers.pdf', 'marked.pdf', 'notes.pdf', 'sheet1.pdf']);
   });
 
+  it('matches a file name whatever its Unicode form (Moodle NFD, client NFC)', async () => {
+    const nfc = 'programació.txt'.normalize('NFC');
+    const r = await ok('download_file', { cmid: 507, file: nfc });
+    expect(text(r)).toContain(nfc);
+    expect(fs.existsSync(path.join(downloads, 'ALG-1', nfc))).toBe(true);
+    await ok('download_file', { cmid: 507, file: nfc.normalize('NFD') });
+  });
+
   it('sanitises reserved names (CON.txt → _CON.txt)', async () => {
     await ok('download_file', { cmid: 507, file: 'CON.txt' });
     expect(fs.existsSync(path.join(downloads, 'ALG-1', '_CON.txt'))).toBe(true);
