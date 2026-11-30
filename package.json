@@ -25,7 +25,6 @@
   "bugs": {
     "url": "https://github.com/Sevthered/moodle-study-mcp/issues"
   },
-  "private": true,
   "engines": {
     "node": ">=22.13"
   },
