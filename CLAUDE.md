@@ -87,7 +87,7 @@ git), start at `wiki/hot.md`.
   CAS, skipped when Chrome is absent). Tests need Node ≥ 22.18: the PDF worker runs from its `.ts` source
   under type stripping (the shipped bundle runs compiled JS) · `npm run build`
 - `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual|--paste]`, `status`, `logout`,
-  `remove-site`, `smoke`). No arguments = MCP server on stdio.
+  `remove-site`, `smoke [--shape]`). No arguments = MCP server on stdio. `smoke --shape` prints the site's shape (counts only) for the benchmark (D18).
 - `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged
   secret scan). Run before every push: GitHub Actions on this private repo shares a small Free-plan
   budget that is often exhausted.

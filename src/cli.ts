@@ -22,7 +22,8 @@ Usage:
   moodle-study-mcp status [--site A]    check the stored sign-in
   moodle-study-mcp logout [--site A]    delete the stored token from this computer
   moodle-study-mcp remove-site <A>
-  moodle-study-mcp smoke [--site A]     read-only end-to-end check (prints counts only)
+  moodle-study-mcp smoke [--site A] [--shape]  read-only end-to-end check (prints counts only);
+                                       --shape prints the site's shape as JSON (counts, no names)
 
 Tokens can also come from the environment (e.g. the MCP client config): MOODLE_TOKEN with
 MOODLE_URL set to the site URL, or MOODLE_TOKEN_<ALIAS> with MOODLE_URL_<ALIAS>.
@@ -138,6 +139,11 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
         return 0;
       }
       case 'smoke': {
+        if (args.includes('--shape')) {
+          // Counts, lengths and sizes only (src/shape.ts): safe to save for a benchmark site.
+          io.out(JSON.stringify(await service.shape(site), null, 1));
+          return 0;
+        }
         const s = await service.sites.resolve(site);
         const info = await service.siteInfo(s, true);
         const courses = await service.listCourses(s.alias, 'current', undefined, true);

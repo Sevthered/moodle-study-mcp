@@ -101,3 +101,28 @@ describe('CLI remove-site', () => {
     expect(t.out.join('\n')).toMatch(/moodle/);
   });
 });
+
+describe('CLI smoke --shape', () => {
+  it('prints the site shape as counts only: structure, sizes and types, never names, ids or text', async () => {
+    const t = await setup();
+    t.answerWith(() => FAKE_TOKEN);
+    expect(await t.cli('login', '--paste')).toBe(0);
+    t.out.length = 0;
+    const code = await t.cli('smoke', '--shape');
+    expect(t.err.join('\n')).toBe('');
+    expect(code).toBe(0);
+    const printed = t.out.join('\n');
+    const shape = JSON.parse(printed);
+    expect(shape.shape).toBe(1);
+    expect(shape.courses.length).toBeGreaterThan(0);
+    const modules = shape.courses.flatMap((c: { sections: Array<{ modules: unknown[] }> }) => c.sections.flatMap((s) => s.modules));
+    expect(modules.length).toBeGreaterThan(0);
+    expect(modules.some((m: { files: unknown[] }) => m.files.length > 0)).toBe(true);
+    expect(modules.some((m: { detail_len: number | null }) => typeof m.detail_len === 'number' && m.detail_len > 0)).toBe(true);
+    // Nothing that names or identifies: course, module or file names, people, ids, URLs, the token.
+    for (const s of ['Linear Algebra', 'ALG-1', 'Programming', 'syllabus', 'lab.pdf', 'Lab material', 'Alex', 'Fileauthor', 'student.invalid', t.wwwroot, FAKE_TOKEN, '4242', '"id"', 'http']) {
+      expect(printed).not.toContain(s);
+    }
+    expect(printed).not.toMatch(/"[a-z_]*name"\s*:\s*"/);
+  });
+});

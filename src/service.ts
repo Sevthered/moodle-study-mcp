@@ -39,6 +39,7 @@ import {
 } from './study/project.js';
 import { clip, htmlToText } from './text.js';
 import { ReasonError } from './errors.js';
+import { measureShape, type SiteShape } from './shape.js';
 
 export interface ServiceDeps {
   sites?: SiteStore;
@@ -492,6 +493,24 @@ export class Service {
     const userid = await this.ownUserId(site);
     const raw = await this.read<unknown>(site, TTL.grades, 'gradereport_user_get_grade_items', { courseid: courseId, userid }, refresh);
     return { site, courseId, course: names.get(courseId) ?? null, courses: null, items: projectGradeItems(raw) };
+  }
+
+  /**
+   * Counts-only shape of the student's current courses (src/shape.ts), to build a benchmark site
+   * of the same size. Read-only, fresh from Moodle, rate-limited like every other call.
+   */
+  async shape(alias?: string): Promise<SiteShape> {
+    const site = await this.sites.resolve(alias);
+    const info = await this.siteInfo(site, true);
+    const userid = await this.ownUserId(site);
+    const raw = await this.read<{ courses?: Array<Record<string, unknown>> }>(
+      site,
+      TTL.courses,
+      'core_course_get_enrolled_courses_by_timeline_classification',
+      { classification: CLASSIFICATION.current, limit: 0, offset: 0, sort: 'fullname' },
+      true,
+    );
+    return measureShape((fn, params) => this.read(site, TTL.contents, fn, params, true), raw.courses ?? [], userid, info.release);
   }
 
   // ---- files ---------------------------------------------------------------------------------
