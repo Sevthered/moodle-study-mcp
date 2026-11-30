@@ -1,0 +1,76 @@
+name: release
+
+# Push a tag vX.Y.Z (or vX.Y.Z-rc.N) on a commit whose package.json says X.Y.Z. This runs every CI
+# job (ci.yml), then attaches the exact .mcpb that bundle-windows tested to a DRAFT GitHub Release.
+# Nothing is public until the maintainer reviews the draft and clicks Publish; publishing then
+# triggers npm-publish.yml.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Tag matches package.json and manifest.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          man=$(node -p "require('./manifest.json').version")
+          if [ "$TAG" != "v$pkg" ] || [ "$man" != "$pkg" ]; then
+            echo "::error::tag $TAG, package.json $pkg, manifest.json $man must agree"; exit 1
+          fi
+
+  checks:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # create the draft release
+      id-token: write        # attestation signing (public repo only)
+      attestations: write
+      artifact-metadata: write
+    steps:
+      # The bundle ci.yml built on Linux and bundle-windows ran; never rebuilt here.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: mcpb, path: release }
+      - name: Checksums
+        working-directory: release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -f "moodle-study-mcp-${TAG#v}.mcpb"
+          sha256sum ./*.mcpb > SHA256SUMS
+          cat SHA256SUMS
+      # Artifact attestations need a public repository on this plan.
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.mcpb
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          pre=(); [[ "$TAG" == *-* ]] && pre=(--prerelease)
+          gh release create "$TAG" release/*.mcpb release/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
+            --title "moodle-study-mcp ${TAG#v}" "${pre[@]}"

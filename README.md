@@ -36,6 +36,10 @@ submissions and grades from your institution's Moodle, and read or download cour
 Claude Desktop brings its own Node.js. For `npx`, you need Node.js 22.13 or later. Signing in
 through the browser needs Google Chrome or Microsoft Edge installed.
 
+The `.mcpb` is not code-signed. To check a download, compare it with `SHA256SUMS` in the same
+release, or run `gh attestation verify moodle-study-mcp-<version>.mcpb --repo Sevthered/moodle-study-mcp`
+(the release workflow attests every bundle it builds). The npm package carries npm provenance.
+
 ## Get started
 
 1. **Add your Moodle site** by the address you open it at. Ask your assistant:

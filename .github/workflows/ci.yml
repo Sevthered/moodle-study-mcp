@@ -3,8 +3,9 @@ name: ci
 on:
   push:
     branches: ['**']
-    tags: ['v*']
   pull_request:
+  # Release tags run these jobs through release.yml, which ships the bundle they tested.
+  workflow_call:
 
 permissions:
   contents: read
@@ -47,7 +48,7 @@ jobs:
       - run: npm ci
       - run: npm run pack:mcpb
       - uses: actions/upload-artifact@v4
-        with: { name: mcpb, path: release/*.mcpb }
+        with: { name: mcpb, path: release/*.mcpb, overwrite: true }
 
   # The bundle is built once on Linux; prove it starts and loads its native keychain module on Windows.
   bundle-windows:

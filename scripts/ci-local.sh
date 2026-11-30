@@ -24,8 +24,9 @@ step "bundle smoke (text, slide pictures and PDFium drawing through the bundled 
 node scripts/bundle-smoke.mjs "$TMP/b" test/fixtures
 
 step "no secrets or personal data staged"
-# Tokens are 32 letters/digits, private tokens 64. Known fixture values and Moodle field names are allowed.
-ADDED=$(git diff --cached -U0 -- . ':(exclude)package-lock.json' | grep -E '^\+' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE|submissiongroupmemberswhoneedtosubmit' || true)
+# Tokens are 32 letters/digits, private tokens 64. Known fixture values, Moodle field names and
+# GitHub Actions pinned to a commit SHA (`uses: owner/action@<40 hex>`) are allowed.
+ADDED=$(git diff --cached -U0 -- . ':(exclude)package-lock.json' | grep -E '^\+' | sed -E 's/(uses: [A-Za-z0-9_./-]+@)[0-9a-f]{40}/\1SHA/' | grep -v -E 'FAKE_TOKEN|0123456789abcdef0123456789abcdef|fedcba9876543210fedcba9876543210|PRIVATEPRIVATE|submissiongroupmemberswhoneedtosubmit' || true)
 if printf '%s\n' "$ADDED" | grep -q -E '(^|[^A-Za-z0-9])[A-Za-z0-9]{32,}([^A-Za-z0-9]|$)'; then
   echo "staged diff contains a run of 32+ letters/digits — possible token"; exit 1
 fi

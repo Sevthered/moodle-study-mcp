@@ -9,8 +9,10 @@ preset.
 
 v1.0 and v1.1 tools done (`download_file`, `read_file` for PDF, Office, text; PDFium draws pages
 whose text cannot be extracted); every tool returns text only. Public README and `docs/` written.
-Next: Windows proof in CI, then release (GitHub Release job, drop `"private": true`, enable private
-vulnerability reporting once public). If `wiki/` exists (maintainer's private notes, not in
+Windows proven on a real machine (Node 22/24/26). Release: `release.yml` (tag → all CI → draft
+GitHub Release with the tested `.mcpb` + `SHA256SUMS`) and `npm-publish.yml` (on publish, trusted
+publishing, off until public + `vars.NPM_PUBLISH`). Next: green PR CI, merge, then go public (drop
+`"private": true`, enable private vulnerability reporting, set up npm trust, first tag). If `wiki/` exists (maintainer's private notes, not in
 git), start at `wiki/hot.md`.
 
 ## Stack

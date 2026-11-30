@@ -1,0 +1,65 @@
+name: npm-publish
+
+# Runs when the maintainer publishes a GitHub Release (release.yml only creates drafts), so npm ships
+# only what was reviewed. npm trusted publishing (OIDC): no token is stored anywhere, and npm adds
+# provenance on its own. Both need a public repository, so this stays off until the repo is public
+# and the repository variable NPM_PUBLISH is set to "true" (after the trusted publisher is set up on
+# npmjs.com for this file name, npm-publish.yml).
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  # Tests again here: a release can be published by hand, without release.yml. This job has no
+  # id-token, so dependency and test code never run where an npm token can be minted.
+  verify:
+    if: ${{ vars.NPM_PUBLISH == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Tag matches package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          [ "$TAG" = "v$pkg" ] || { echo "::error::tag $TAG but package.json $pkg"; exit 1; }
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write   # OIDC token for npm trusted publishing
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # No registry-url and no cache: no .npmrc token placeholder, nothing restored into a release build.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: npm supports trusted publishing
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) is older than 11.5.1 (trusted publishing)"; exit 1; }
+      # --ignore-scripts: no dependency code runs in a job that can mint an npm token (tsc needs none).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Publish
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$PRERELEASE" = "true" ]; then npm publish --tag next; else npm publish; fi

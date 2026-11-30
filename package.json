@@ -4,6 +4,14 @@
   "description": "Local, read-only MCP server for the Moodle™ LMS — courses, deadlines, assignments and grades for students.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sevthered/moodle-study-mcp.git"
+  },
+  "homepage": "https://github.com/Sevthered/moodle-study-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Sevthered/moodle-study-mcp/issues"
+  },
   "private": true,
   "engines": {
     "node": ">=22.13"
