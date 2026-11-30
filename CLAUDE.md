@@ -68,8 +68,9 @@ git), start at `wiki/hot.md`.
 - **v1.0 tools:** `list_sites`, `list_courses`, `get_course_contents`, `get_course_item`,
   `get_upcoming_deadlines`, `list_assignments`, `get_submission_status`, `get_grades`, plus `login`,
   `auth_status`, `logout`, `add_site`, `remove_site`.
-- **v1.1 — files:** `read_file` (paged extracted text, size cap), `download_file` (one file to a
-  configured folder, size cap, no bulk mode). Files are resolved only from Moodle's own listings and
+- **v1.1 — files:** `read_file` (paged extracted text, size cap), `download_file` (up to 10
+  explicitly named files per call to a configured folder, size cap per file and per call; no
+  wildcard or whole-course mode — D18/D23). Files are resolved only from Moodle's own listings and
   fetched by POST from `webservice/pluginfile.php` on the site origin (`src/files/`,
   `MoodleClient.download`). Forums and quizzes later.
 - **First milestone — walking skeleton:** HTTP client (allow-list, redaction, backoff), site config

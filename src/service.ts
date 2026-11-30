@@ -122,6 +122,12 @@ export class Service {
   private readonly bytesCache = new TtlCache(Date.now, 2);
   /** Page images by file and page (≤ 180 KB each), failures included: a page that timed out is not retried for 10 minutes. */
   private readonly imageCache = new TtlCache(Date.now, 24);
+  /**
+   * cmid → course, module type and instance, learned from every course-contents and assignment
+   * listing (`${wwwroot}|${cmid}`). Lets a file lookup skip core_course_get_course_module: one Moodle
+   * request per downloaded file instead of three (D23).
+   */
+  private readonly cmIndex = new Map<string, { course: number; modname: string; instance: number }>();
   private readonly clients = new Map<string, { token: string; client: MoodleClient }>();
   private readonly limiters = new Map<string, Limiter>();
 
@@ -489,9 +495,9 @@ export class Service {
     let assignId = ref.assignmentId;
     if (assignId === undefined) {
       if (ref.cmid === undefined) throw new ReasonError('missing-assignment-ref', 'Give assignment_id (from list_assignments) or cmid (from deadlines or course contents).');
-      const cm = await this.courseModule(site, ref.cmid, refresh);
-      if (cm.modname !== 'assign') throw new ReasonError('not-an-assignment', `Item ${ref.cmid} is a ${String(cm.modname)}, not an assignment. Use get_course_item for it.`);
-      assignId = Number(cm.instance);
+      const cm = await this.moduleInfo(site, ref.cmid, refresh);
+      if (cm.modname !== 'assign') throw new ReasonError('not-an-assignment', `Item ${ref.cmid} is a ${cm.modname}, not an assignment. Use get_course_item for it.`);
+      assignId = cm.instance;
     }
     // No userid: Moodle then answers for the signed-in student only.
     const raw = await this.read<unknown>(site, TTL.grades, 'mod_assign_get_submission_status', { assignid: assignId }, refresh);
@@ -544,19 +550,21 @@ export class Service {
    */
   async fileRef(alias: string | undefined, ref: { cmid: number; file: string; area: FileArea }, refresh = false) {
     const site = await this.sites.resolve(alias);
-    const cm = await this.courseModule(site, ref.cmid, refresh);
-    const courseId = Number(cm.course);
-    const modname = String(cm.modname ?? '');
+    const cm = await this.moduleInfo(site, ref.cmid, refresh);
+    const courseId = cm.course;
+    const modname = cm.modname;
     let entries: Array<Record<string, unknown>> = [];
     if (ref.area === 'content') {
-      const raw = await this.read<Array<Record<string, unknown>>>(
-        site,
-        TTL.contents,
-        'core_course_get_contents',
-        { courseid: courseId, options: [{ name: 'cmid', value: ref.cmid }] },
-        refresh,
+      // The whole course, under the same cache key as get_course_contents with include_files: the
+      // listing the model just read, or one fetch for every file of the course (D23).
+      const modules = (raw: Array<Record<string, unknown>>) => raw.flatMap((s) => (Array.isArray(s.modules) ? (s.modules as Array<Record<string, unknown>>) : []));
+      let mod = modules(await this.read<Array<Record<string, unknown>>>(site, TTL.contents, 'core_course_get_contents', { courseid: courseId, options: [] }, refresh)).find(
+        (m) => Number(m.id) === ref.cmid,
       );
-      const mod = raw.flatMap((s) => (Array.isArray(s.modules) ? (s.modules as Array<Record<string, unknown>>) : [])).find((m) => Number(m.id) === ref.cmid);
+      // Not in the course listing (hidden from it): ask for that one activity, as before.
+      mod ??= modules(
+        await this.read<Array<Record<string, unknown>>>(site, TTL.contents, 'core_course_get_contents', { courseid: courseId, options: [{ name: 'cmid', value: ref.cmid }] }, refresh),
+      ).find((m) => Number(m.id) === ref.cmid);
       entries = Array.isArray(mod?.contents) ? (mod.contents as Array<Record<string, unknown>>) : [];
     } else if (ref.area === 'intro') {
       if (modname === 'assign') {
@@ -775,7 +783,36 @@ export class Service {
   /** One cached, allow-listed REST call. The cache key is the site, the function and its parameters. */
   private async read<T>(site: Site, ttl: number, fn: string, params: Record<string, unknown>, refresh = false): Promise<T> {
     const client = await this.client(site);
-    return this.cache.get(`${site.wwwroot}|${fn}|${JSON.stringify(params)}`, ttl, () => client.call<T>(fn, params), refresh);
+    const data = await this.cache.get(`${site.wwwroot}|${fn}|${JSON.stringify(params)}`, ttl, () => client.call<T>(fn, params), refresh);
+    this.learnModules(site, fn, params, data);
+    return data;
+  }
+
+  /** Fills cmIndex from listings the tools fetch anyway. */
+  private learnModules(site: Site, fn: string, params: Record<string, unknown>, data: unknown): void {
+    const put = (cmid: unknown, course: unknown, modname: unknown, instance: unknown) => {
+      if (Number(cmid) > 0 && Number(course) > 0 && typeof modname === 'string') {
+        this.cmIndex.set(`${site.wwwroot}|${Number(cmid)}`, { course: Number(course), modname, instance: Number(instance) || 0 });
+      }
+    };
+    if (fn === 'core_course_get_contents' && Array.isArray(data)) {
+      for (const section of data as Array<Record<string, unknown>>) {
+        for (const m of Array.isArray(section.modules) ? (section.modules as Array<Record<string, unknown>>) : []) put(m.id, params.courseid, m.modname, m.instance);
+      }
+    } else if (fn === 'mod_assign_get_assignments') {
+      for (const c of Array.isArray((data as Record<string, unknown> | null)?.courses) ? ((data as Record<string, unknown>).courses as Array<Record<string, unknown>>) : []) {
+        for (const a of Array.isArray(c.assignments) ? (c.assignments as Array<Record<string, unknown>>) : []) put(a.cmid, a.course ?? c.id, 'assign', a.id);
+      }
+    }
+  }
+
+  /** Course, type and instance of one activity: from cmIndex when a listing showed it, else one lookup. */
+  private async moduleInfo(site: Site, cmid: number, refresh = false): Promise<{ course: number; modname: string; instance: number }> {
+    const known = refresh ? undefined : this.cmIndex.get(`${site.wwwroot}|${cmid}`);
+    // An assignment's instance is its id (needed for its submission); never guess it.
+    if (known && (known.modname !== 'assign' || known.instance > 0)) return known;
+    const cm = await this.courseModule(site, cmid, refresh);
+    return { course: Number(cm.course), modname: String(cm.modname ?? ''), instance: Number(cm.instance) };
   }
 
   /** Moodle refuses a hidden or restricted activity with a bare "cannot access"; say what that means. */

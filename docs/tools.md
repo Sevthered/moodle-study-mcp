@@ -76,13 +76,15 @@ Returns the text of one file, a window at a time, so long files don't flood the 
 
 ### `download_file`
 
-Saves one file to your computer, by default in `Downloads/Moodle Study/<course>/` (the folder can
+Saves up to 10 named files per call to your computer, by default in `Downloads/Moodle Study/<course>/` (the folder can
 be changed in [Configuration](configuration.md#settings)), and says where. It never overwrites a
 file: asking again for the same, unchanged file reports the existing copy; if a different file with
 that name is already there, the new one is saved as `name (1).ext`. Saved files get the usual
 "downloaded from the internet" mark (macOS quarantine, Windows Zone.Identifier), so your system
-treats them like any other download. One file per call; there is no bulk
-mode. The size limit is 100 MB by default, adjustable from 1 to 500 MB.
+treats them like any other download. Each file is named exactly as Moodle lists it; there is no
+"whole course" or wildcard mode. The reply has one line per file, and a file that fails does not
+stop the others. The size limit is 100 MB per file by default, adjustable from 1 to 500 MB, and one
+call saves at most 500 MB.
 
 The file is on your computer only. To have the assistant read a format `read_file` doesn't handle,
 drag the saved file into the chat yourself.

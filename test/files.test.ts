@@ -105,7 +105,7 @@ describe('file listings', () => {
 
 describe('download_file', () => {
   it('saves into <dir>/<course>/<sub-path>, byte for byte, with Moodle\'s mtime; POST with the token in the body only', async () => {
-    const r = await ok('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+    const r = await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
     const target = path.join(fs.realpathSync(downloads), 'ALG-1', 'week1', 'lab.pdf');
     expect(text(r)).toContain(target);
     expect(text(r)).toContain('drag it into the chat');
@@ -123,8 +123,8 @@ describe('download_file', () => {
   });
 
   it('a second call reports the existing copy without downloading again', async () => {
-    await ok('download_file', { cmid: 507, file: 'week1/lab.pdf' });
-    const again = await ok('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+    await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
+    const again = await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
     expect(text(again)).toMatch(/^Already downloaded/);
     expect(fileCalls()).toHaveLength(1);
   });
@@ -133,56 +133,101 @@ describe('download_file', () => {
     const dir = path.join(downloads, 'ALG-1');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'syllabus.pdf'), 'my own notes');
-    const r = await ok('download_file', { cmid: 502, file: 'syllabus.pdf' });
+    const r = await ok('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
     expect(text(r)).toContain('syllabus (1).pdf');
     expect(fs.readFileSync(path.join(dir, 'syllabus.pdf'), 'utf8')).toBe('my own notes');
     expect(fs.statSync(path.join(dir, 'syllabus (1).pdf')).size).toBe(204800);
   });
 
   it('serves every area: intro (resource and assignment), submission and feedback', async () => {
-    await ok('download_file', { cmid: 502, file: 'notes.pdf', area: 'intro' });
-    await ok('download_file', { cmid: 503, file: 'sheet1.pdf', area: 'intro' });
-    await ok('download_file', { cmid: 503, file: 'answers.pdf', area: 'submission' });
-    await ok('download_file', { cmid: 503, file: 'marked.pdf', area: 'feedback' });
+    await ok('download_file', { files: [{ cmid: 502, file: 'notes.pdf', area: 'intro' }] });
+    await ok('download_file', { files: [{ cmid: 503, file: 'sheet1.pdf', area: 'intro' }] });
+    await ok('download_file', { files: [{ cmid: 503, file: 'answers.pdf', area: 'submission' }] });
+    await ok('download_file', { files: [{ cmid: 503, file: 'marked.pdf', area: 'feedback' }] });
     expect(fs.readdirSync(path.join(downloads, 'ALG-1')).sort()).toEqual(['answers.pdf', 'marked.pdf', 'notes.pdf', 'sheet1.pdf']);
   });
 
   it('matches a file name whatever its Unicode form (Moodle NFD, client NFC)', async () => {
     const nfc = 'programació.txt'.normalize('NFC');
-    const r = await ok('download_file', { cmid: 507, file: nfc });
+    const r = await ok('download_file', { files: [{ cmid: 507, file: nfc }] });
     expect(text(r)).toContain(nfc);
     expect(fs.existsSync(path.join(downloads, 'ALG-1', nfc))).toBe(true);
-    await ok('download_file', { cmid: 507, file: nfc.normalize('NFD') });
+    await ok('download_file', { files: [{ cmid: 507, file: nfc.normalize('NFD') }] });
+  });
+
+  it('after a course listing, each download costs one Moodle request: the file itself (D23)', async () => {
+    await ok('get_course_contents', { course: 101, include_files: true });
+    await ok('download_file', { files: [{ cmid: 507, file: 'CON.txt' }] }); // first download also reads site info, once per session
+    const before = moodle.calls.length;
+    await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
+    await ok('download_file', { files: [{ cmid: 507, file: 'programació.txt' }] });
+    await ok('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
+    expect(moodle.calls.slice(before).map((c) => c.fn)).toEqual(['pluginfile', 'pluginfile', 'pluginfile']);
+  });
+
+  it('without a listing first, one course fetch serves every file of that course (D23)', async () => {
+    const before = moodle.calls.length;
+    await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
+    await ok('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
+    const fns = moodle.calls.slice(before).map((c) => c.fn);
+    expect(fns.filter((f) => f === 'core_course_get_contents')).toHaveLength(1);
+    expect(fns.filter((f) => f === 'core_course_get_course_module')).toHaveLength(1);
+    expect(fns.filter((f) => f === 'pluginfile')).toHaveLength(2);
+  });
+
+  it('saves several files in one call, one line each; a failed file does not stop the others (D23)', async () => {
+    await ok('download_file', { files: [{ cmid: 507, file: 'CON.txt' }] });
+    const r = await ok('download_file', {
+      files: [{ cmid: 507, file: 'week1/lab.pdf' }, { cmid: 507, file: 'CON.txt' }, { cmid: 507, file: 'nope.pdf' }, { cmid: 502, file: 'notes.pdf', area: 'intro' }],
+    });
+    const t = text(r);
+    expect(t).toMatch(/^3 of 4 file\(s\) saved or already there; 1 not saved:/);
+    expect(t).toContain('- Saved "week1/lab.pdf"');
+    expect(t).toContain('- Already downloaded: "CON.txt"');
+    expect(t).toMatch(/- "nope\.pdf" \(cmid 507\): No file named "nope\.pdf"/);
+    expect(t).toContain('- Saved "notes.pdf"');
+    expect(fs.existsSync(path.join(downloads, 'ALG-1', 'week1', 'lab.pdf'))).toBe(true);
+  });
+
+  it('a call where every file fails is an error; more than 10 files or a secret-shaped name is refused (D23)', async () => {
+    const none = await call('download_file', { files: [{ cmid: 507, file: 'nope.pdf' }, { cmid: 507, file: 'cloud.pdf' }] });
+    expect(none.isError).toBe(true);
+    expect(text(none)).toMatch(/^No file saved\./);
+    const eleven = await call('download_file', { files: Array.from({ length: 11 }, () => ({ cmid: 507, file: 'CON.txt' })) });
+    expect(eleven.isError).toBe(true);
+    const secret = await call('download_file', { files: [{ cmid: 507, file: 'CON.txt' }, { cmid: 507, file: '0123456789abcdef0123456789abcdef' }] });
+    expect(secret.isError).toBe(true);
+    expect(text(secret)).toMatch(/looks like a Moodle token/);
   });
 
   it('sanitises reserved names (CON.txt → _CON.txt)', async () => {
-    await ok('download_file', { cmid: 507, file: 'CON.txt' });
+    await ok('download_file', { files: [{ cmid: 507, file: 'CON.txt' }] });
     expect(fs.existsSync(path.join(downloads, 'ALG-1', '_CON.txt'))).toBe(true);
   });
 
   it('refuses before any request: external, too large, foreign origin, non-web-service path, unknown name, wrong area', async () => {
-    await fails('download_file', { cmid: 507, file: 'cloud.pdf' }, /external repository/);
-    await fails('download_file', { cmid: 507, file: 'huge.zip' }, /600\.0 MB, over the 100 MB limit/);
-    await fails('download_file', { cmid: 507, file: 'elsewhere.pdf' }, /not served by this Moodle site/);
-    await fails('download_file', { cmid: 507, file: 'notws.pdf' }, /not served by this Moodle site/);
-    await fails('download_file', { cmid: 507, file: 'nope.pdf' }, /No file named "nope.pdf".*"week1\/lab.pdf"/);
-    await fails('download_file', { cmid: 505, file: 'index.html' }, /No file named "index.html"/);
-    await fails('download_file', { cmid: 502, file: 'syllabus.pdf', area: 'submission' }, /not an assignment/);
-    await fails('download_file', { cmid: 508, file: 'structure' }, /No file named "structure"/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'cloud.pdf' }] }, /external repository/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'huge.zip' }] }, /600\.0 MB, over the 100 MB limit/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'elsewhere.pdf' }] }, /not served by this Moodle site/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'notws.pdf' }] }, /not served by this Moodle site/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'nope.pdf' }] }, /No file named "nope.pdf".*"week1\/lab.pdf"/);
+    await fails('download_file', { files: [{ cmid: 505, file: 'index.html' }] }, /No file named "index.html"/);
+    await fails('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf', area: 'submission' }] }, /not an assignment/);
+    await fails('download_file', { files: [{ cmid: 508, file: 'structure' }] }, /No file named "structure"/);
     expect(fileCalls()).toHaveLength(0);
   });
 
   it('honours a lower size limit from the settings', async () => {
     process.env.MOODLE_MAX_DOWNLOAD_MB = '${user_config.max_download_mb}';
-    await ok('download_file', { cmid: 502, file: 'syllabus.pdf' });
+    await ok('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
     process.env.MOODLE_MAX_DOWNLOAD_MB = '0.1';
     // Clamped to the 1 MB minimum: a 1.2 KB file still fits.
-    await ok('download_file', { cmid: 502, file: 'notes.pdf', area: 'intro' });
+    await ok('download_file', { files: [{ cmid: 502, file: 'notes.pdf', area: 'intro' }] });
   });
 
   it('a user-chosen folder must exist; it is never created', async () => {
     process.env.MOODLE_DOWNLOAD_DIR = path.join(downloads, 'missing');
-    await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /does not exist/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /does not exist/);
     expect(fs.existsSync(path.join(downloads, 'missing'))).toBe(false);
   });
 
@@ -191,7 +236,7 @@ describe('download_file', () => {
     try {
       await ok('add_site', { url: off.wwwroot, alias: 'off' });
       await ok('login', { site: 'off' });
-      await fails('download_file', { site: 'off', cmid: 507, file: 'week1/lab.pdf' }, /does not allow downloading files/);
+      await fails('download_file', { site: 'off', files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /does not allow downloading files/);
       expect(off.calls.filter((c) => c.fn === 'pluginfile')).toHaveLength(0);
     } finally {
       await off.close();
@@ -200,7 +245,7 @@ describe('download_file', () => {
 
   it('retries a 5xx on a download, then saves', async () => {
     moodle.failNextFile(503, 1);
-    await ok('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+    await ok('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
     expect(fileCalls()).toHaveLength(2);
     expect(fs.statSync(path.join(downloads, 'ALG-1', 'week1', 'lab.pdf')).size).toBe(5000);
   });
@@ -211,7 +256,7 @@ describe('download_file', () => {
     fs.writeFileSync(path.join(dir, 'syllabus.pdf'), 'my own notes');
     const link = vi.spyOn(fsp, 'link').mockRejectedValue(Object.assign(new Error('cross-device'), { code: 'EXDEV' }));
     try {
-      const r = await ok('download_file', { cmid: 502, file: 'syllabus.pdf' });
+      const r = await ok('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
       expect(text(r)).toContain('syllabus (1).pdf');
     } finally {
       link.mockRestore();
@@ -225,20 +270,20 @@ describe('download_file', () => {
   it('never creates anything through a symlinked course folder that points outside', async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-outside-'));
     fs.symlinkSync(outside, path.join(downloads, 'ALG-1'));
-    await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /outside the download folder/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /outside the download folder/);
     expect(fs.readdirSync(outside)).toEqual([]);
     expect(fileCalls()).toHaveLength(0);
   });
 
   it('maps server answers: 404 → gone, redirect → refused, accessexception → not allowed, invalidtoken → log in again', async () => {
-    await fails('download_file', { cmid: 507, file: 'gone.pdf' }, /no longer available/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'gone.pdf' }] }, /no longer available/);
     moodle.setFileMode('redirect');
-    await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /outside Moodle/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /outside Moodle/);
     moodle.setFileMode('accessexception');
-    await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /does not allow this account/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /does not allow this account/);
     moodle.setFileMode('ok');
     moodle.revokeToken();
-    await fails('download_file', { cmid: 507, file: 'week1/lab.pdf' }, /Log in again/);
+    await fails('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] }, /Log in again/);
     // Nothing half-written anywhere.
     // Nothing half-written, and no empty folders, anywhere.
     expect(fs.readdirSync(downloads)).toEqual([]);

@@ -172,19 +172,19 @@ describe('MCP server', () => {
     const before = process.env.MOODLE_DOWNLOAD_DIR;
     process.env.MOODLE_DOWNLOAD_DIR = dir;
     try {
-      await run('download_file', { cmid: 502, file: 'syllabus.pdf' });
-      await run('download_file', { cmid: 502, file: 'syllabus.pdf' }); // already there
-      await run('download_file', { cmid: 507, file: 'elsewhere.pdf' }); // refused
-      await run('download_file', { cmid: 507, file: 'gone.pdf' }); // 404
-      await run('download_file', { cmid: 507, file: 'private-unlisted.pdf' }); // not listed
+      await run('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] });
+      await run('download_file', { files: [{ cmid: 502, file: 'syllabus.pdf' }] }); // already there
+      await run('download_file', { files: [{ cmid: 507, file: 'elsewhere.pdf' }] }); // refused
+      await run('download_file', { files: [{ cmid: 507, file: 'gone.pdf' }] }); // 404
+      await run('download_file', { files: [{ cmid: 507, file: 'private-unlisted.pdf' }] }); // not listed
       await run('read_file', { cmid: 509, file: 'notes.pdf' });
       await run('read_file', { cmid: 509, file: 'locked.pdf' }); // refused
       await run('read_file', { cmid: 507, file: 'gone.pdf' }); // 404
       moodle.setFileMode('accessexception');
-      await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+      await run('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
       moodle.setFileMode('ok');
       moodle.revokeToken();
-      await run('download_file', { cmid: 507, file: 'week1/lab.pdf' });
+      await run('download_file', { files: [{ cmid: 507, file: 'week1/lab.pdf' }] });
     } finally {
       if (before === undefined) delete process.env.MOODLE_DOWNLOAD_DIR;
       else process.env.MOODLE_DOWNLOAD_DIR = before;

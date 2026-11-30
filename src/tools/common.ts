@@ -60,8 +60,10 @@ export function fail(err: unknown): ToolResult {
 
 /** D5: no secret may enter through a tool argument. */
 export function refuseSecrets(args: Record<string, unknown>): ToolResult | null {
-  for (const value of Object.values(args)) {
-    if (typeof value === 'string' && looksLikeSecret(value)) {
+  const strings = (v: unknown): string[] =>
+    typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === 'object' ? Object.values(v).flatMap(strings) : [];
+  for (const value of strings(args)) {
+    if (looksLikeSecret(value)) {
       return {
         content: [
           {
