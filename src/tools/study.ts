@@ -7,6 +7,8 @@ import { isoLocal, relative } from '../text.js';
 import { DATA_NOTE, READ, guarded, lean, refreshArg, result, siteArg } from './common.js';
 
 const id = (what: string) => z.number().int().positive().describe(what);
+/** A course id or part of its name (D20): the service resolves it, so no list_courses call is needed first. */
+const course = (what: string) => z.union([z.number().int().positive(), z.string().trim().min(2).max(100)]).describe(what);
 
 // ---- text rendering --------------------------------------------------------------------------
 
@@ -61,7 +63,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
         'With section: that section in full, with descriptions. include_files adds the files of resources and folders.',
       inputSchema: lean(z.object({
         site: siteArg,
-        course_id: id('From list_courses.'),
+        course: course('Course id, or part of its name.'),
         section: z.number().int().min(0).max(1000).optional().describe('Section number from the outline (0 = general).'),
         include_files: z.boolean().default(false),
         refresh: refreshArg,
@@ -70,7 +72,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('get_course_contents', args, async () => {
-        const r = await service.courseContents(args.site, args.course_id, { section: args.section, includeFiles: args.include_files, refresh: args.refresh });
+        const r = await service.courseContents(args.site, await service.resolveCourse(args.site, args.course), { section: args.section, includeFiles: args.include_files, refresh: args.refresh });
         const items = r.sections.reduce((n, s) => n + s.items.length, 0);
         const head =
           args.section === undefined
@@ -141,7 +143,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       inputSchema: lean(z.object({
         site: siteArg,
         days: z.number().int().min(1).max(366).default(14),
-        course_id: id('Only this course.').optional(),
+        course: course('Only this course: id or part of its name.').optional(),
         include_overdue: z.boolean().default(true),
         refresh: refreshArg,
       })),
@@ -149,10 +151,11 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     },
     async (args) =>
       guarded('get_upcoming_deadlines', args, async () => {
-        const r = await service.deadlines(args.site, { days: args.days, courseId: args.course_id, includeOverdue: args.include_overdue, refresh: args.refresh });
+        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course);
+        const r = await service.deadlines(args.site, { days: args.days, courseId, includeOverdue: args.include_overdue, refresh: args.refresh });
         const now = Date.now();
         const deadlines = r.deadlines.map(({ due_ts, ...d }) => ({ ...d, due: isoLocal(due_ts), relative: relative(due_ts, now) }));
-        const scope = `next ${args.days} day(s)${args.include_overdue ? ' plus overdue' : ''}${args.course_id ? ` in course ${args.course_id}` : ''} (${isoLocal(r.from)} to ${isoLocal(r.to)})`;
+        const scope = `next ${args.days} day(s)${args.include_overdue ? ' plus overdue' : ''}${courseId ? ` in course ${courseId}` : ''} (${isoLocal(r.from)} to ${isoLocal(r.to)})`;
         const lines = deadlines.length ? [`${deadlines.length} deadline(s) on ${r.site.alias}, ${scope}.`, DATA_NOTE] : [`Nothing due on ${r.site.alias} (${scope}).`];
         for (const d of deadlines) {
           lines.push(
@@ -160,8 +163,8 @@ export function registerStudyTools(server: McpServer, service: Service): void {
               `${d.course ? ` — ${d.course}` : ''}${d.course_id ? ` [course ${d.course_id}]` : ''}${d.cmid ? ` [cmid ${d.cmid}]` : ''}${d.action ? ` — ${d.action}` : ''}`,
           );
         }
-        if (r.truncated) lines.push('\nMore deadlines exist than were returned: use fewer days or a course_id.');
-        return result(lines.join('\n'), 'Use fewer days or a course_id.');
+        if (r.truncated) lines.push('\nMore deadlines exist than were returned: use fewer days or a course.');
+        return result(lines.join('\n'), 'Use fewer days or a course.');
       }),
   );
 
@@ -172,15 +175,16 @@ export function registerStudyTools(server: McpServer, service: Service): void {
       title: 'List assignments',
       description:
         "Assignments by due date (id, cmid, dates, max grade, start of the instructions) in the student's current courses, or in one course (also one hidden on the Dashboard).",
-      inputSchema: lean(z.object({ site: siteArg, course_id: id('Only this course.').optional(), refresh: refreshArg })),
+      inputSchema: lean(z.object({ site: siteArg, course: course('Only this course: id or part of its name.').optional(), refresh: refreshArg })),
       annotations: READ,
     },
     async (args) =>
       guarded('list_assignments', args, async () => {
-        const r = await service.assignments(args.site, args.course_id, args.refresh);
+        const courseId = args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course);
+        const r = await service.assignments(args.site, courseId, args.refresh);
         const now = Date.now();
         const assignments = r.assignments.map(({ due_ts: _due, ...a }) => a);
-        const lines = assignments.length ? [`${assignments.length} assignment(s) on ${r.site.alias}.`, DATA_NOTE] : [`No assignments on ${r.site.alias}${args.course_id ? ` in course ${args.course_id}` : ''}.`];
+        const lines = assignments.length ? [`${assignments.length} assignment(s) on ${r.site.alias}.`, DATA_NOTE] : [`No assignments on ${r.site.alias}${courseId ? ` in course ${courseId}` : ''}.`];
         for (const [i, a] of r.assignments.entries()) {
           lines.push(
             `- [id ${a.id}, cmid ${a.cmid}] ${a.name} — ${a.course} [course ${a.course_id}] — ${a.opens ? `opens ${a.opens}, ` : ''}${when(a.due_ts, now)}` +
@@ -188,7 +192,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
           );
           if (assignments[i]!.intro) lines.push(`  > ${assignments[i]!.intro.replace(/\s*\n\s*/g, ' ')}`);
         }
-        return result(lines.join('\n'), 'Give a course_id.');
+        return result(lines.join('\n'), 'Give a course.');
       }),
   );
 
@@ -227,7 +231,7 @@ export function registerStudyTools(server: McpServer, service: Service): void {
           if (s.feedback.files.length) lines.push('### Feedback files (area "feedback")', ...fileLines(s.feedback.files, ''));
         }
         if (s.files.length || s.feedback?.files.length) {
-          lines.push('', r.cmid ? DOWNLOAD_HINT : 'To save one of these files, download_file needs the assignment\'s cmid: find it with list_assignments (course_id of its course).');
+          lines.push('', r.cmid ? DOWNLOAD_HINT : 'To save one of these files, download_file needs the assignment\'s cmid: find it with list_assignments (course: its course).');
         }
         return result(lines.join('\n'), 'The online text or feedback was cut; the rest is in Moodle.');
       }),
@@ -239,13 +243,13 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Grades',
       description:
-        "The student's own grades. Without course_id: each course's total (past courses too). With course_id: every grade item with range, weight and feedback.",
-      inputSchema: lean(z.object({ site: siteArg, course_id: id('Omit for all courses.').optional(), refresh: refreshArg })),
+        "The student's own grades. Without course: each course's total (past courses too). With course: every grade item with range, weight and feedback.",
+      inputSchema: lean(z.object({ site: siteArg, course: course('Course id or part of its name; omit for all courses.').optional(), refresh: refreshArg })),
       annotations: READ,
     },
     async (args) =>
       guarded('get_grades', args, async () => {
-        const r = await service.grades(args.site, args.course_id, args.refresh);
+        const r = await service.grades(args.site, args.course === undefined ? undefined : await service.resolveCourse(args.site, args.course), args.refresh);
         const lines: string[] = [];
         if (r.courses) {
           lines.push(`Course totals on ${r.site.alias} (${r.courses.length} course(s)).`, DATA_NOTE);

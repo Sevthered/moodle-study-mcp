@@ -347,6 +347,29 @@ export class Service {
     return { site, status, courses };
   }
 
+  /**
+   * A course id, or part of a course's name (D20): saves the model a list_courses call just to turn a
+   * name into an id. Matches every word, ignoring case and accents, against full and short names of
+   * all the student's courses; one match (or one exact name) wins, otherwise the error lists the
+   * candidates so the next call can pick one.
+   */
+  async resolveCourse(alias: string | undefined, course: number | string): Promise<number> {
+    if (typeof course === 'number') return course;
+    const q = course.trim();
+    if (/^\d+$/.test(q)) return Number(q);
+    const site = await this.sites.resolve(alias);
+    const fold = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const words = fold(q).split(' ').filter(Boolean);
+    const courses = [...(await this.courseIndex(site)).values()];
+    const exact = courses.filter((c) => fold(c.fullname) === fold(q) || fold(c.shortname) === fold(q));
+    if (exact.length === 1) return exact[0]!.id;
+    const hits = courses.filter((c) => words.every((w) => fold(`${c.fullname} ${c.shortname}`).includes(w)));
+    if (hits.length === 1) return hits[0]!.id;
+    const list = (cs: typeof courses) => cs.slice(0, 10).map((c) => `[${c.id}] ${c.fullname}`).join('; ');
+    if (hits.length > 1) throw new ReasonError('ambiguous-course', `Several courses match "${q}": ${list(hits)}. Give the course id.`);
+    throw new ReasonError('unknown-course', `No course matches "${q}". The student's courses: ${list(courses)}${courses.length > 10 ? '; …' : ''}.`);
+  }
+
   async courseContents(alias: string | undefined, courseId: number, opts: { section?: number; includeFiles?: boolean; refresh?: boolean } = {}) {
     const site = await this.sites.resolve(alias);
     const options: Array<{ name: string; value: string | number }> = [];

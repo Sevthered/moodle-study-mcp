@@ -160,14 +160,14 @@ describe('MCP server', () => {
     await run('auth_status');
     await run('list_courses');
     await run('list_courses', { status: 'all' });
-    await run('get_course_contents', { course_id: 101, section: 0, include_files: true });
+    await run('get_course_contents', { course: 101, section: 0, include_files: true });
     await run('get_course_item', { cmid: 502 });
     await run('get_course_item', { cmid: 504 }); // error path
     await run('get_upcoming_deadlines');
     await run('list_assignments');
     await run('get_submission_status', { assignment_id: 9001 });
     await run('get_grades');
-    await run('get_grades', { course_id: 101 });
+    await run('get_grades', { course: 101 });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-leak-'));
     const before = process.env.MOODLE_DOWNLOAD_DIR;
     process.env.MOODLE_DOWNLOAD_DIR = dir;

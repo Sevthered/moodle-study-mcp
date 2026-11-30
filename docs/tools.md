@@ -8,6 +8,9 @@ one.
 The course, deadline, assignment and grade tools also take `refresh: true`, which skips the
 [cache](privacy-and-security.md#load-on-your-moodle) for that call.
 
+Tools that work on one course take `course`: the course's id or part of its name ("algebra").
+When several courses match, or none does, the reply lists the candidates.
+
 Moodle identifies each activity or resource in a course by a number, its **cmid** (course module
 id). The tools list it next to every item, and the assistant uses it to ask for that item.
 
@@ -29,12 +32,12 @@ See [Sign in](sign-in.md) for the methods behind `login`.
 | Tool | What it does | Arguments |
 |---|---|---|
 | `list_courses` | Courses you are enrolled in. | `status`: `current` (default), `past`, `future`, `all`; `query` filters by name |
-| `get_course_contents` | Without `section`: an outline of every section with its activities (id, type, name, dates, done or not). With `section`: that section in full. | `course_id`, `section`, `include_files` |
+| `get_course_contents` | Without `section`: an outline of every section with its activities (id, type, name, dates, done or not). With `section`: that section in full. | `course`, `section`, `include_files` |
 | `get_course_item` | One activity or resource in full: description, dates, completion, files, a page's text, a link's address, quiz timing and attempts, an assignment's due and cut-off dates. | `cmid` |
-| `get_upcoming_deadlines` | What you still have to do, soonest first: assignment due dates, quiz closing times and other deadlines from Moodle's timeline. Items already submitted or completed drop off. | `days` (default 14, up to 366), `course_id`, `include_overdue` (last 30 days, default on) |
-| `list_assignments` | Assignments in your current courses, sorted by due date, with the start of their instructions. | `course_id` |
+| `get_upcoming_deadlines` | What you still have to do, soonest first: assignment due dates, quiz closing times and other deadlines from Moodle's timeline. Items already submitted or completed drop off. | `days` (default 14, up to 366), `course`, `include_overdue` (last 30 days, default on) |
+| `list_assignments` | Assignments in your current courses, sorted by due date, with the start of their instructions. | `course` |
 | `get_submission_status` | Your own submission for one assignment: status, files and text handed in, grade and feedback once released, and what you can still do. | `assignment_id` or `cmid` |
-| `get_grades` | Without `course_id`: the course total of every course. With it: every grade item, with range, percentage, weight and feedback. | `course_id` |
+| `get_grades` | Without `course`: the course total of every course. With it: every grade item, with range, percentage, weight and feedback. | `course` |
 
 ## Course files
 
