@@ -77,7 +77,7 @@ function exec(cmd: string, args: string[], opts: { cwd: string; env: NodeJS.Proc
 const text = (content: unknown): string =>
   typeof content === 'string' ? content : Array.isArray(content) ? content.map((c) => (typeof c === 'string' ? c : String((c as Raw).text ?? ''))).join('\n') : '';
 
-async function runOne(scenarioId: string, run: number): Promise<RunResult> {
+async function runOne(scenarioId: string, run: number, promptOverride?: string): Promise<RunResult> {
   const shape = JSON.parse(fs.readFileSync(shapeFile, 'utf8'));
   const site = await startBenchSite(shape, { seed: 1 });
   const sc = scenarios(site.data).find((s) => s.id === scenarioId)!;
@@ -99,7 +99,7 @@ async function runOne(scenarioId: string, run: number): Promise<RunResult> {
     const started = Date.now();
     const r = await exec(
       'claude',
-      ['-p', sc.prompt, '--model', model, '--tools', '', '--strict-mcp-config', '--mcp-config', 'mcp.json', '--setting-sources', '', '--allowedTools', 'mcp__moodle',
+      ['-p', promptOverride ?? sc.prompt, '--model', model, '--tools', '', '--strict-mcp-config', '--mcp-config', 'mcp.json', '--setting-sources', '', '--allowedTools', 'mcp__moodle',
         '--system-prompt', SYSTEM(today), '--no-session-persistence', '--output-format', 'stream-json', '--verbose'],
       { cwd: tmp, env: process.env, timeoutMs: 15 * 60_000 },
     );
@@ -156,7 +156,7 @@ async function runOne(scenarioId: string, run: number): Promise<RunResult> {
     base.checks = sc.check(trace);
     base.ok = result.is_error !== true && base.checks.every((c) => c.ok);
     fs.writeFileSync(path.join(tmp, 'answer.md'), trace.answer);
-    if (traces) {
+    if (traces && !promptOverride) {
       fs.mkdirSync(traces, { recursive: true });
       fs.writeFileSync(path.join(traces, `${scenarioId}-${model}-${run}.json`), `${JSON.stringify({ prompt: sc.prompt, answer: trace.answer, tools: trace.tools }, null, 1)}\n`);
     }
@@ -179,6 +179,9 @@ async function main() {
   const probe = await startBenchSite(JSON.parse(fs.readFileSync(shapeFile, 'utf8')), { seed: 1 });
   const ids = scenarios(probe.data).map((s) => s.id).filter((id) => !only.length || only.includes(id));
   await probe.close();
+  // Warm the prompt cache with the same system prompt and tool definitions, so every measured run
+  // starts warm (as a Desktop session does) and costs compare across changes. Not recorded.
+  await runOne(ids[0]!, 0, 'Reply with the single word: ok');
   const jobs = ids.flatMap((id) => Array.from({ length: runs }, (_, k) => ({ id, run: k + 1 })));
   const results: RunResult[] = [];
   let next = 0;
