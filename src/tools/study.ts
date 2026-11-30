@@ -4,7 +4,7 @@ import type { Service } from '../service.js';
 import { OVERDUE_DAYS } from '../service.js';
 import type { ContentItem, FileInfo, SubmissionStatus } from '../study/project.js';
 import { isoLocal, relative } from '../text.js';
-import { DATA_NOTE, READ, guarded, refreshArg, result, siteArg } from './common.js';
+import { DATA_NOTE, READ, guarded, lean, refreshArg, result, siteArg } from './common.js';
 
 const id = (what: string) => z.number().int().positive().describe(what);
 
@@ -57,17 +57,15 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Course contents',
       description:
-        'The structure of one course. Without section: a compact outline — every section with its activities and resources ' +
-        '(cmid, type, name, dates such as opens/due, done or not). With section: that section in full, with its summary and the ' +
-        'descriptions of its items. include_files lists the files inside resources and folders (names and sizes only). ' +
-        'Use the outline first, then drill into one section, or call get_course_item with a cmid for one activity.',
-      inputSchema: z.object({
+        'One course. Without section: an outline of every section and its activities (cmid, type, name, dates, done or not). ' +
+        'With section: that section in full, with descriptions. include_files adds the files of resources and folders.',
+      inputSchema: lean(z.object({
         site: siteArg,
-        course_id: id('Course id from list_courses.'),
-        section: z.number().int().min(0).max(1000).optional().describe('Section number from the outline (0 is the general section).'),
-        include_files: z.boolean().default(false).describe('List files inside resources and folders.'),
+        course_id: id('From list_courses.'),
+        section: z.number().int().min(0).max(1000).optional().describe('Section number from the outline (0 = general).'),
+        include_files: z.boolean().default(false),
         refresh: refreshArg,
-      }),
+      })),
       annotations: READ,
     },
     async (args) =>
@@ -98,10 +96,8 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'One course activity',
       description:
-        'Full detail of one activity or resource by its cmid (from get_course_contents, list_assignments or get_upcoming_deadlines): ' +
-        'its description, dates, completion, files (names and sizes), the text of a page, a link\'s URL, quiz timing and attempts, or ' +
-        'an assignment\'s due and cut-off dates. Use get_submission_status for the student\'s own submission and feedback.',
-      inputSchema: z.object({ site: siteArg, cmid: id('Course module id (cmid).'), refresh: refreshArg }),
+        "One activity in full by cmid: description, dates, completion, files, a page's text, a link's URL, quiz or assignment settings.",
+      inputSchema: lean(z.object({ site: siteArg, cmid: id('Activity id (cmid).'), refresh: refreshArg })),
       annotations: READ,
     },
     async (args) =>
@@ -140,16 +136,15 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Upcoming deadlines',
       description:
-        'Things the student still has to do, soonest first — assignment due dates, quiz closing times and other activity deadlines ' +
-        `(Moodle's timeline). Covers the next \`days\` days (default 14), plus overdue items from the last ${OVERDUE_DAYS} days unless ` +
-        'include_overdue is false. Optional course_id limits it to one course. Items already submitted or completed drop off.',
-      inputSchema: z.object({
+        `Work still to do, soonest first (assignments due, quizzes closing, other deadlines): the next \`days\` days plus overdue items from the last ${OVERDUE_DAYS} days. ` +
+        'Submitted or completed items drop off.',
+      inputSchema: lean(z.object({
         site: siteArg,
-        days: z.number().int().min(1).max(366).default(14).describe('How many days ahead to look.'),
-        course_id: id('Only this course (id from list_courses).').optional(),
+        days: z.number().int().min(1).max(366).default(14),
+        course_id: id('Only this course.').optional(),
         include_overdue: z.boolean().default(true),
         refresh: refreshArg,
-      }),
+      })),
       annotations: READ,
     },
     async (args) =>
@@ -176,11 +171,8 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'List assignments',
       description:
-        'Assignments in the student\'s current courses (or one course with course_id; courses hidden on the Moodle Dashboard are ' +
-        'only included that way), sorted by due date: id, cmid, name, course, ' +
-        'open/due/cut-off dates, maximum grade and the start of the instructions. Use get_submission_status with the id for what the ' +
-        'student has handed in, and get_course_item with the cmid for the full instructions.',
-      inputSchema: z.object({ site: siteArg, course_id: id('Only this course (id from list_courses).').optional(), refresh: refreshArg }),
+        "Assignments by due date (id, cmid, dates, max grade, start of the instructions) in the student's current courses, or in one course (also one hidden on the Dashboard).",
+      inputSchema: lean(z.object({ site: siteArg, course_id: id('Only this course.').optional(), refresh: refreshArg })),
       annotations: READ,
     },
     async (args) =>
@@ -206,15 +198,13 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Submission status',
       description:
-        'The student\'s own submission for one assignment: status (new, draft, submitted, reopened), when it was last changed, the ' +
-        'files and online text handed in, whether it is graded, and the grade and teacher feedback once released. Give assignment_id ' +
-        '(from list_assignments) or cmid (from get_upcoming_deadlines or get_course_contents).',
-      inputSchema: z.object({
+        "The student's own submission for one assignment (assignment_id or cmid): status, files and text handed in, grade and feedback once released.",
+      inputSchema: lean(z.object({
         site: siteArg,
-        assignment_id: id('Assignment id from list_assignments.').optional(),
-        cmid: id('Course module id of the assignment.').optional(),
+        assignment_id: id('From list_assignments.').optional(),
+        cmid: id('The assignment\'s cmid.').optional(),
         refresh: refreshArg,
-      }),
+      })),
       annotations: READ,
     },
     async (args) =>
@@ -249,9 +239,8 @@ export function registerStudyTools(server: McpServer, service: Service): void {
     {
       title: 'Grades',
       description:
-        'The student\'s own grades. Without course_id: the course total for every course (past ones too). With course_id: every grade ' +
-        'item of that course — grade, range, percentage, weight and the teacher\'s feedback. Ungraded items say "no grade yet".',
-      inputSchema: z.object({ site: siteArg, course_id: id('Course id from list_courses.').optional(), refresh: refreshArg }),
+        "The student's own grades. Without course_id: each course's total (past courses too). With course_id: every grade item with range, weight and feedback.",
+      inputSchema: lean(z.object({ site: siteArg, course_id: id('Omit for all courses.').optional(), refresh: refreshArg })),
       annotations: READ,
     },
     async (args) =>
