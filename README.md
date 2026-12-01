@@ -1,12 +1,17 @@
 # moodle-study-mcp
 
+[![npm](https://img.shields.io/npm/v/moodle-study-mcp)](https://www.npmjs.com/package/moodle-study-mcp)
+[![ci](https://github.com/Sevthered/moodle-study-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sevthered/moodle-study-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/Sevthered/moodle-study-mcp)](LICENSE)
+
 moodle-study-mcp is a local [MCP](https://modelcontextprotocol.io) server for students who use the
 **Moodle™ LMS**. It lets an AI assistant, for example Claude, read your Moodle site. The assistant
 can read your courses, deadlines, assignments, submissions, and grades. It can also read course
 files and download them to your computer.
 
-> **Beta version (0.x).** There is no release at this time. Until the first release is on GitHub
-> and npm, build the server from the source code. Refer to [CONTRIBUTING.md](CONTRIBUTING.md).
+The releases are on [GitHub](https://github.com/Sevthered/moodle-study-mcp/releases) and on
+[npm](https://www.npmjs.com/package/moodle-study-mcp). [CHANGELOG.md](CHANGELOG.md) gives the
+changes in each version.
 
 You can use moodle-study-mcp on macOS and Windows. We tested it on a Windows 11 computer with
 Node.js 22, 24, and 26. You cannot use it on Linux at this time.

@@ -87,6 +87,24 @@ the tests used.
 - Do not add a `package-lock.json` file. `npm run ci` stops if this file is in the project.
 - Dependabot sends dependency updates as pull requests. CI tests each pull request.
 
+## Releases
+
+Only the maintainer makes releases. GitHub Actions builds and publishes each release.
+
+1. Set the same version in `package.json`, `npm-shrinkwrap.json`, `manifest.json`, and `src/server.ts`.
+2. Add the changes to `CHANGELOG.md`.
+3. Run `npm run ci`.
+4. Push the commit and a tag `vX.Y.Z` (or `vX.Y.Z-rc.N` for a release candidate).
+5. Wait for the `release` workflow. It runs all the CI jobs and makes a draft release with the
+   tested `.mcpb` file and `SHA256SUMS`.
+6. Examine the draft and write its release notes.
+7. Publish the draft. The `npm-publish` workflow then publishes the npm package with npm
+   provenance. A release candidate gets the npm tag `next`. A release gets the npm tag `latest`.
+
+CAUTION: Do not run `npm publish` on your computer. The workflow removes the development
+dependencies from `npm-shrinkwrap.json` before it publishes. Without this step, `npx` installs
+about 1 GB of development tools.
+
 ## Write the documentation
 
 The user documentation is for students who do not know much about software or AI. Write it in
