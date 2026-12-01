@@ -21,6 +21,10 @@ let tokens: MemoryTokenStore;
 let client: Client;
 let browserLogin: typeof captureTokenViaBrowser;
 
+// A real Chrome start can take ~20 s on a cold CI runner (seen on windows-latest), so tests that
+// drive Chrome get more time than the login's own 30 s limit: the code, not vitest, must decide.
+const CHROME_TEST_MS = 60_000;
+
 const hasChrome = () =>
   ['/Applications/Google Chrome.app', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].some((p) =>
     fs.existsSync(p),
@@ -328,7 +332,7 @@ describe('MCP server', () => {
     const r = await call('login');
     expect(r.isError, text(r)).toBeFalsy();
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
-  });
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('typeoflogin=1: a background launch.php request that never answers does not hold up the sign-in', async () => {
     await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, skipTestSession: true, stallFirstLaunch: true });
@@ -339,8 +343,9 @@ describe('MCP server', () => {
     expect(r.isError, text(r)).toBeFalsy();
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
     expect(moodle.launchRequests()).toBeGreaterThanOrEqual(2); // the stalled one, then the browser's
-    expect(Date.now() - started).toBeLessThan(LAUNCH_PREFETCH_TIMEOUT_MS + 12_000);
-  }, 30_000);
+    // The old code waited 30 s for the stalled request; the margin allows a cold Chrome start.
+    expect(Date.now() - started).toBeLessThan(LAUNCH_PREFETCH_TIMEOUT_MS + 20_000);
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('typeoflogin=1: the sign-in time running out during the background launch.php request is a clean error', async () => {
     // Before the fix this rejection had no handler yet, and Node ends the process on that.
@@ -356,7 +361,7 @@ describe('MCP server', () => {
     expect(text(r)).toMatch(/not completed/);
     expect(moodle.launchRequests()).toBe(1);
     expect(unhandled).toEqual([]);
-  });
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('typeoflogin=1 with no layer available times out and points to --paste', async () => {
     await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true, skipTestSession: true });
@@ -365,7 +370,7 @@ describe('MCP server', () => {
     const r = await call('login');
     expect(r.isError).toBe(true);
     expect(text(r)).toMatch(/not completed[\s\S]*login --paste/);
-  });
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('typeoflogin=1 fails at once when a policy page comes between login and launch.php', async () => {
     await restartMoodle({ typeoflogin: 1, policyPage: true });
@@ -379,7 +384,7 @@ describe('MCP server', () => {
     // The policy is now accepted, so a second attempt works.
     const again = await call('login');
     expect(again.isError, text(again)).toBeFalsy();
-  });
+  }, CHROME_TEST_MS);
 
   it('asks for confirmation in the browser only before the first sign-in to a site added by URL', async () => {
     const hosts: Array<string | undefined> = [];
@@ -410,7 +415,7 @@ describe('MCP server', () => {
     expect(r.isError).toBe(true);
     expect(text(r)).toMatch(new RegExp(`clicked "No, close" for ${new URL(moodle.wwwroot).host.replace(/[.]/g, '\\.')}[^]*Do not call login for this site again unless the student asks`));
     expect(tokens.items.has(moodle.wwwroot)).toBe(false);
-  });
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('no answer on the site check page counts as "No" when the sign-in time runs out', async () => {
     browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, timeoutMs: 1_500 });
@@ -419,7 +424,7 @@ describe('MCP server', () => {
     expect(r.isError).toBe(true);
     expect(text(r)).toMatch(/did not confirm .* \(no answer, or the window was closed\), so the browser did not open it\. Call login again only if the student asks/);
     expect(tokens.items.has(moodle.wwwroot)).toBe(false);
-  });
+  }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('captures the token with a real (headless) Chrome through the fake SSO', async () => {
     browserLogin = (opts) => captureTokenViaBrowser({ ...opts, headless: true, confirmClick: 'yes', timeoutMs: 30_000 });
@@ -428,5 +433,5 @@ describe('MCP server', () => {
     expect(r.isError).toBeFalsy();
     expect(text(r)).toMatch(/Signed in as: Alex Example$/);
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
-  });
+  }, CHROME_TEST_MS);
 });
