@@ -50,6 +50,13 @@ const APP_LAUNCH = /^[a-z][a-z0-9+.-]*:\/\/token=/i;
 const PROFILE_PREFIX = 'moodle-study-login-';
 /** Leftover profiles older than this are swept on the next login (a live login lasts ≤ timeoutMs). */
 const STALE_PROFILE_MS = 6 * 60 * 60_000;
+/**
+ * Layer 1 of a typeoflogin=1 sign-in (the background launch.php request) waits at most this long.
+ * Trade-off: on Moodle 4.5+ with SAML2 or OIDC this request is the only layer that works, and a cut
+ * request sets no cookie. Moodle answers it (not signed in) with an error page before any course
+ * work, so 8 s is generous; waiting longer delays every sign-in on a site that does not answer.
+ */
+export const LAUNCH_PREFETCH_TIMEOUT_MS = 8_000;
 
 /**
  * Deletes a throwaway browser profile. Never throws: a cleanup failure must not replace the login
@@ -205,11 +212,18 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       opts.signal?.addEventListener('abort', () => reject(new ReasonError('login-cancelled', 'Login cancelled.')), { once: true });
     });
 
+    // Awaited below; until then a rejection (browser closed, cancel, timeout) must not count as
+    // unhandled, which would end the server process. Invariant: nothing between here and
+    // `await captured` may throw, or a capture error would be dropped.
+    captured.catch(() => {});
+
     if (opts.viaLoginPage) {
-      // Layer 1: shares the context's cookie jar; the page itself never shows the error.
-      await context.request.get(launchAddress, { maxRedirects: 0, failOnStatusCode: false, timeout: 30_000 }).then(
+      // Layer 1: shares the context's cookie jar; the page itself never shows the error. Best effort:
+      // layers 2 and 3 do not need it, so a slow or silent site must not hold up the sign-in.
+      const started = Date.now();
+      await context.request.get(launchAddress, { maxRedirects: 0, failOnStatusCode: false, timeout: LAUNCH_PREFETCH_TIMEOUT_MS }).then(
         (r) => r.dispose(),
-        () => {},
+        (err: Error) => log('warn', `login: background launch.php request failed after ${Date.now() - started} ms (${err.name}); continuing`),
       );
     }
     const start = opts.viaLoginPage

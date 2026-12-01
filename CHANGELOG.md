@@ -4,6 +4,15 @@ This file gives the changes that students and contributors can see. The format f
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- On sites that let only the Moodle app sign in, the server could stop when you closed the browser
+  window or cancelled the sign-in in its first seconds.
+- On these sites, a slow answer from Moodle at the start of the sign-in no longer holds up the
+  sign-in for 30 seconds. The maximum is now 8 seconds.
+
 ## [1.0.0] - 2026-12-01
 
 The first public release. It is the same as 1.0.0-rc.2; the release candidates below list the
