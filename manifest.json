@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "moodle-study-mcp",
   "display_name": "Moodle Study (read-only)",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Read-only access to your courses on the Moodle™ LMS.",
   "long_description": "moodle-study-mcp is a local, read-only MCP server for students who use the Moodle™ LMS. You sign in on the usual sign-in page of your university or school, in a browser window. The tool keeps the token in the credential store of your computer (macOS Keychain or Windows Credential Manager). The assistant does not see the token.\n\nYou can use the tool with all Moodle sites that have the Moodle mobile web service on. You must obey the rules of your university or school about third-party tools and AI.\n\nThe software is provided \"as is\", without warranty of any kind. This project is not affiliated with, endorsed by or supported by Moodle Pty Ltd, the Moodle project, or any university or school. The word Moodle and associated Moodle logos are trademarks or registered trademarks of Moodle Pty Ltd or its related affiliates.",
   "author": { "name": "Sevthered" },
