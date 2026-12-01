@@ -62,8 +62,8 @@ export const LAUNCH_PREFETCH_TIMEOUT_MS = 10_000;
 /** "2 seconds", "1 minute", "90 seconds", "5 minutes". */
 export function formatDuration(ms: number): string {
   const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
-  if (ms >= 60_000 && ms % 60_000 === 0) return plural(ms / 60_000, 'minute');
-  return plural(Math.max(1, Math.round(ms / 1000)), 'second');
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return seconds % 60 === 0 ? plural(seconds / 60, 'minute') : plural(seconds, 'second');
 }
 
 /**
@@ -224,6 +224,8 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     // unhandled, which would end the server process. Invariant: nothing between here and
     // `await captured` may throw, or a capture error would be dropped.
     let settled = false;
+    let contextClosed = false;
+    context.on('close', () => (contextClosed = true));
     const done = captured.then(
       () => void (settled = true),
       () => void (settled = true),
@@ -240,14 +242,14 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
           (r) => r.dispose().catch(() => {}),
           (err: Error) => {
             // At the deadline the request may time out just before the capture promise settles.
-            if (!settled && Date.now() < deadline - 100) {
+            if (!settled && !contextClosed && Date.now() < deadline - 100) {
               log('warn', `login: background launch.php request failed after ${Date.now() - started} ms (${err.name}); continuing`);
             }
           },
         );
       await Promise.race([prefetch, done]);
     }
-    if (settled) return decodeAppToken(await captured, [opts.wwwroot, ...(opts.altWwwroots ?? [])], passport);
+    if (settled || contextClosed) return decodeAppToken(await captured, [opts.wwwroot, ...(opts.altWwwroots ?? [])], passport);
     const start = opts.viaLoginPage
       ? page.goto(`${opts.wwwroot}/login/index.php`, { timeout: 0, referer: launchAddress })
       : page.goto(launchAddress, { timeout: 0 });
