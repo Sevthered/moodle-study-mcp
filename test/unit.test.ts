@@ -18,11 +18,21 @@ import { TtlCache } from '../src/cache.js';
 import { ALLOWED_FUNCTIONS } from '../src/moodle/allowlist.js';
 import { clip, htmlToText, isoLocal, relative } from '../src/text.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle } from './fixtures/fake-moodle.js';
-import { confirmPageHtml } from '../src/auth/browser-login.js';
+import { confirmPageHtml, formatDuration } from '../src/auth/browser-login.js';
 import { getPublicConfig } from '../src/moodle/public-config.js';
 
 const noWait = () => new Limiter(2, 0);
 const instant = async () => {};
+
+describe('formatDuration (login time-out message)', () => {
+  it('uses seconds unless the limit is a whole number of minutes, with singular and plural', () => {
+    expect(formatDuration(400)).toBe('1 second');
+    expect(formatDuration(3_000)).toBe('3 seconds');
+    expect(formatDuration(60_000)).toBe('1 minute');
+    expect(formatDuration(90_000)).toBe('90 seconds');
+    expect(formatDuration(5 * 60_000)).toBe('5 minutes');
+  });
+});
 
 describe('redact', () => {
   it('masks tokens, launch URLs, tickets and passports', () => {

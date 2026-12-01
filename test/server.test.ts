@@ -8,7 +8,7 @@ import { VERSION, createServer } from '../src/server.js';
 import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
-import { captureTokenViaBrowser, LAUNCH_PREFETCH_WAIT_MS } from '../src/auth/browser-login.js';
+import { captureTokenViaBrowser, LAUNCH_PREFETCH_TIMEOUT_MS } from '../src/auth/browser-login.js';
 import { KeychainUnavailableError } from '../src/auth/token-store.js';
 import { decodeAppToken, newPassport } from '../src/auth/apptoken.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle, type FakeMoodle, type FakeMoodleOptions } from './fixtures/fake-moodle.js';
@@ -343,8 +343,8 @@ describe('MCP server', () => {
     expect(r.isError, text(r)).toBeFalsy();
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
     expect(moodle.launchRequests()).toBeGreaterThanOrEqual(2); // the stalled one, then the browser's
-    // The old code waited 30 s for the stalled request; the margin allows a cold Chrome start.
-    expect(Date.now() - started).toBeLessThan(LAUNCH_PREFETCH_WAIT_MS + 20_000);
+    // The first version waited 30 s for the stalled request; the margin allows a cold Chrome start.
+    expect(Date.now() - started).toBeLessThan(LAUNCH_PREFETCH_TIMEOUT_MS + 20_000);
   }, CHROME_TEST_MS);
 
   it.skipIf(!hasChrome())('typeoflogin=1: the sign-in time running out during the background launch.php request is a clean error', async () => {
@@ -354,13 +354,14 @@ describe('MCP server', () => {
     process.on('unhandledRejection', onUnhandled);
     onTestFinished(() => void process.off('unhandledRejection', onUnhandled));
     await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true, skipTestSession: true, stallFirstLaunch: true });
-    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 1_500 });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 3_000 });
     await call('add_site', { url: moodle.wwwroot });
     const r = await call('login');
-    // The deadline (1.5 s, set before the stalled request) ends the call; the 8 s wait does not.
-    expect(Date.now() - moodle.firstLaunchAt()).toBeLessThan(LAUNCH_PREFETCH_WAIT_MS - 3_000);
+    expect(moodle.firstLaunchAt(), 'the site check page used up the whole deadline').toBeGreaterThan(0);
+    // The deadline (3 s, set before the stalled request) ends the call, not the request's own limit.
+    expect(Date.now() - moodle.firstLaunchAt()).toBeLessThan(LAUNCH_PREFETCH_TIMEOUT_MS - 3_000);
     expect(r.isError).toBe(true);
-    expect(text(r)).toMatch(/not completed within 2 seconds/);
+    expect(text(r)).toMatch(/not completed within 3 seconds/);
     expect(moodle.launchRequests()).toBe(1); // the login page was never opened
     expect(unhandled).toEqual([]);
   }, CHROME_TEST_MS);
