@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { VERSION, createServer } from '../src/server.js';
 import { Service } from '../src/service.js';
 import { SiteStore } from '../src/config/sites.js';
 import { Limiter } from '../src/moodle/limiter.js';
-import { captureTokenViaBrowser } from '../src/auth/browser-login.js';
+import { captureTokenViaBrowser, LAUNCH_PREFETCH_TIMEOUT_MS } from '../src/auth/browser-login.js';
 import { KeychainUnavailableError } from '../src/auth/token-store.js';
 import { decodeAppToken, newPassport } from '../src/auth/apptoken.js';
 import { FAKE_PRIVATE, FAKE_TOKEN, fakeLaunchUrl, startFakeMoodle, type FakeMoodle, type FakeMoodleOptions } from './fixtures/fake-moodle.js';
@@ -328,6 +328,34 @@ describe('MCP server', () => {
     const r = await call('login');
     expect(r.isError, text(r)).toBeFalsy();
     expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
+  });
+
+  it.skipIf(!hasChrome())('typeoflogin=1: a background launch.php request that never answers does not hold up the sign-in', async () => {
+    await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, skipTestSession: true, stallFirstLaunch: true });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 30_000 });
+    await call('add_site', { url: moodle.wwwroot });
+    const started = Date.now();
+    const r = await call('login');
+    expect(r.isError, text(r)).toBeFalsy();
+    expect(tokens.items.get(moodle.wwwroot)).toBe(FAKE_TOKEN);
+    expect(moodle.launchRequests()).toBeGreaterThanOrEqual(2); // the stalled one, then the browser's
+    expect(Date.now() - started).toBeLessThan(LAUNCH_PREFETCH_TIMEOUT_MS + 12_000);
+  }, 30_000);
+
+  it.skipIf(!hasChrome())('typeoflogin=1: the sign-in time running out during the background launch.php request is a clean error', async () => {
+    // Before the fix this rejection had no handler yet, and Node ends the process on that.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    onTestFinished(() => void process.off('unhandledRejection', onUnhandled));
+    await restartMoodle({ typeoflogin: 1, noLaunchCookie: true, ignoreReferer: true, skipTestSession: true, stallFirstLaunch: true });
+    browserLogin = (o) => captureTokenViaBrowser({ ...o, headless: true, confirmClick: 'yes', timeoutMs: 1_500 });
+    await call('add_site', { url: moodle.wwwroot });
+    const r = await call('login');
+    expect(r.isError).toBe(true);
+    expect(text(r)).toMatch(/not completed/);
+    expect(moodle.launchRequests()).toBe(1);
+    expect(unhandled).toEqual([]);
   });
 
   it.skipIf(!hasChrome())('typeoflogin=1 with no layer available times out and points to --paste', async () => {
