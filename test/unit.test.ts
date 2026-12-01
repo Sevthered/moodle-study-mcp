@@ -31,6 +31,7 @@ describe('formatDuration (login time-out message)', () => {
     expect(formatDuration(60_000)).toBe('1 minute');
     expect(formatDuration(90_000)).toBe('90 seconds');
     expect(formatDuration(5 * 60_000)).toBe('5 minutes');
+    expect(formatDuration(119_600)).toBe('2 minutes');
   });
 });
 
