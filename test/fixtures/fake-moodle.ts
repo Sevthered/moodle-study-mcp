@@ -53,6 +53,8 @@ export interface FakeMoodle {
   failNextFile(status: number, count: number): void;
   /** launch.php requests received so far (any answer, including a stalled one). */
   launchRequests(): number;
+  /** Date.now() when the first launch.php request arrived (0 before). */
+  firstLaunchAt(): number;
   close(): Promise<void>;
 }
 
@@ -321,6 +323,7 @@ const HIDDEN_COURSE = { id: 103, shortname: 'HID-1', fullname: 'Hidden Elective'
 export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<FakeMoodle> {
   let typeoflogin = opts.typeoflogin ?? 2;
   let launchRequests = 0;
+  let firstLaunchAt = 0;
   let policyAccepted = false; // Server-side in Moodle: survives the throwaway browser profile.
   const calls: FakeMoodle['calls'] = [];
   let fail: { status: number; count: number; retryAfter?: string } | null = null;
@@ -363,7 +366,9 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
 
     if (p === '/admin/tool/mobile/launch.php') {
       // No answer: the client's timeout (or close()) ends the socket.
-      if (opts.stallFirstLaunch && launchRequests++ === 0) return;
+      const nth = launchRequests++;
+      if (nth === 0) firstLaunchAt = Date.now();
+      if (opts.stallFirstLaunch && nth === 0) return;
       const self = encodeURIComponent(url.pathname + url.search);
       // Moodle 4.5+: remember the launch in a cookie before any check.
       const launchCookie = opts.noLaunchCookie ? [] : [`tool_mobile_launch=${self}; Path=/`];
@@ -596,6 +601,7 @@ export async function startFakeMoodle(opts: FakeMoodleOptions = {}): Promise<Fak
     setFileMode: (mode) => (fileMode = mode),
     failNextFile: (status, count) => (fileFail = { status, count }),
     launchRequests: () => launchRequests,
+    firstLaunchAt: () => firstLaunchAt,
     close: () =>
       new Promise((r) => {
         server.closeAllConnections();

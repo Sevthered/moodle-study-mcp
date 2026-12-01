@@ -11,7 +11,8 @@ This file gives the changes that students and contributors can see. The format f
 - On sites that let only the Moodle app sign in, the server could stop when you closed the browser
   window or cancelled the sign-in in its first seconds.
 - On these sites, a slow answer from Moodle at the start of the sign-in no longer holds up the
-  sign-in for 30 seconds. The maximum is now 8 seconds.
+  sign-in for 30 seconds. The browser opens the sign-in page after a maximum of 8 seconds. When you
+  cancel the sign-in or close the window, the sign-in stops immediately.
 
 ## [1.0.0] - 2026-12-01
 

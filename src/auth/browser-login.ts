@@ -51,12 +51,12 @@ const PROFILE_PREFIX = 'moodle-study-login-';
 /** Leftover profiles older than this are swept on the next login (a live login lasts ≤ timeoutMs). */
 const STALE_PROFILE_MS = 6 * 60 * 60_000;
 /**
- * Layer 1 of a typeoflogin=1 sign-in (the background launch.php request) waits at most this long.
- * Trade-off: on Moodle 4.5+ with SAML2 or OIDC this request is the only layer that works, and a cut
- * request sets no cookie. Moodle answers it (not signed in) with an error page before any course
- * work, so 8 s is generous; waiting longer delays every sign-in on a site that does not answer.
+ * A typeoflogin=1 sign-in waits at most this long for layer 1 (the background launch.php request)
+ * before it opens the login page. The request itself is not cut: it runs on until the sign-in
+ * deadline, so a slow site's `tool_mobile_launch` cookie (the only layer on Moodle 4.5+ with SAML2 or
+ * OIDC) still lands while the student signs in.
  */
-export const LAUNCH_PREFETCH_TIMEOUT_MS = 8_000;
+export const LAUNCH_PREFETCH_WAIT_MS = 8_000;
 
 /**
  * Deletes a throwaway browser profile. Never throws: a cleanup failure must not replace the login
@@ -205,7 +205,7 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       });
       context.on('close', () => reject(new ReasonError('login-browser-closed', `The browser was closed before the login finished.${pasteHint}`)));
       const timer = setTimeout(
-        () => reject(new ReasonError('login-timeout', `Login not completed within ${Math.round(timeoutMs / 60_000)} minutes.${pasteHint}`)),
+        () => reject(new ReasonError('login-timeout', `Login not completed within ${timeoutMs < 60_000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${Math.round(timeoutMs / 60_000)} minutes`}.${pasteHint}`)),
         Math.max(0, deadline - Date.now()),
       );
       timer.unref();
@@ -215,17 +215,34 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     // Awaited below; until then a rejection (browser closed, cancel, timeout) must not count as
     // unhandled, which would end the server process. Invariant: nothing between here and
     // `await captured` may throw, or a capture error would be dropped.
-    captured.catch(() => {});
+    let settled = false;
+    const done = captured.then(
+      () => void (settled = true),
+      () => void (settled = true),
+    );
 
     if (opts.viaLoginPage) {
       // Layer 1: shares the context's cookie jar; the page itself never shows the error. Best effort:
-      // layers 2 and 3 do not need it, so a slow or silent site must not hold up the sign-in.
+      // wait up to LAUNCH_PREFETCH_WAIT_MS, and not at all once the sign-in has ended (time out,
+      // cancel, browser closed); the request runs on until the deadline (closing the context ends it).
       const started = Date.now();
-      await context.request.get(launchAddress, { maxRedirects: 0, failOnStatusCode: false, timeout: LAUNCH_PREFETCH_TIMEOUT_MS }).then(
-        (r) => r.dispose(),
-        (err: Error) => log('warn', `login: background launch.php request failed after ${Date.now() - started} ms (${err.name}); continuing`),
-      );
+      const prefetch = context.request
+        .get(launchAddress, { maxRedirects: 0, failOnStatusCode: false, timeout: Math.max(1, deadline - Date.now()) })
+        .then(
+          (r) => r.dispose(),
+          (err: Error) => {
+            if (!settled) log('warn', `login: background launch.php request failed after ${Date.now() - started} ms (${err.name}); continuing`);
+          },
+        );
+      let waitTimer: NodeJS.Timeout | undefined;
+      const waitCap = new Promise<'waited'>((r) => (waitTimer = setTimeout(() => r('waited'), LAUNCH_PREFETCH_WAIT_MS)));
+      const first = await Promise.race([prefetch, waitCap, done]);
+      clearTimeout(waitTimer);
+      if (first === 'waited' && !settled) {
+        log('warn', `login: background launch.php request still running after ${LAUNCH_PREFETCH_WAIT_MS} ms; opening the login page`);
+      }
     }
+    if (settled) return decodeAppToken(await captured, [opts.wwwroot, ...(opts.altWwwroots ?? [])], passport);
     const start = opts.viaLoginPage
       ? page.goto(`${opts.wwwroot}/login/index.php`, { timeout: 0, referer: launchAddress })
       : page.goto(launchAddress, { timeout: 0 });
