@@ -1,10 +1,13 @@
 name: npm-publish
 
 # Runs when the maintainer publishes a GitHub Release (release.yml only creates drafts), so npm ships
-# only what was reviewed. npm trusted publishing (OIDC): no token is stored anywhere, and npm adds
-# provenance on its own. Both need a public repository, so this stays off until the repo is public
-# and the repository variable NPM_PUBLISH is set to "true" (after the trusted publisher is set up on
-# npmjs.com for this file name, npm-publish.yml).
+# only what was reviewed. npm trusted publishing (OIDC): no token is stored anywhere. Both need a
+# public repository, so this stays off until the repository variable NPM_PUBLISH is "true".
+#
+# Staged publishing (atlas #89 F8): this workflow only STAGES the version (`npm stage publish`); it
+# is not public until the maintainer approves it with 2FA (`npm stage list moodle-study-mcp`, then
+# `npm stage approve <stage-id>`). The trusted publisher for npm-publish.yml allows stage-publish
+# only, so a session holding the GitHub login cannot ship to npm on its own.
 
 on:
   release:
@@ -51,17 +54,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - name: npm supports trusted publishing
+      # `npm stage` is newer than the npm that ships with Node 24; pin the version it was checked on.
+      - name: npm with staged publishing
         run: |
-          node -e "const [a,b,c]=process.argv[1].split('.').map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
-            || { echo "::error::npm $(npm --version) is older than 11.5.1 (trusted publishing)"; exit 1; }
+          npm install -g npm@11.20.0 --no-audit --no-fund
+          npm stage --help > /dev/null || { echo "::error::npm $(npm --version) has no 'npm stage'"; exit 1; }
       # --ignore-scripts: no dependency code runs in a job that can mint an npm token (tsc needs none).
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       # npm installs every entry of a published shrinkwrap, dev ones too: ship only the 21 production ones.
       - run: node scripts/prune-shrinkwrap.mjs npm-shrinkwrap.json
-      - name: Publish
+      - name: Stage (the maintainer approves with 2FA)
         env:
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          if [ "$PRERELEASE" = "true" ]; then npm publish --tag next; else npm publish; fi
+          if [ "$PRERELEASE" = "true" ]; then npm stage publish --tag next; else npm stage publish; fi
