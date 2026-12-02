@@ -61,14 +61,16 @@ describe('published npm-shrinkwrap.json (npm installs every entry, dev ones too)
     expect(pruned.packages['']).not.toHaveProperty('devDependencies');
     expect(pruned.packages[''].dependencies).toEqual(full.packages[''].dependencies);
   });
-  it('npm-publish.yml prunes after the build and before npm publish', () => {
+  it('npm-publish.yml prunes after the build and before npm stage publish', () => {
     const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'npm-publish.yml'), 'utf8');
     const build = wf.indexOf('npm run build');
     const prune = wf.indexOf('node scripts/prune-shrinkwrap.mjs npm-shrinkwrap.json');
-    const publish = wf.indexOf('npm publish', prune);
+    const stage = wf.indexOf('npm stage publish', prune);
     expect(build).toBeGreaterThan(0);
     expect(prune).toBeGreaterThan(build);
-    expect(publish).toBeGreaterThan(prune);
+    expect(stage).toBeGreaterThan(prune);
+    // Staged only (atlas #89 F8): a direct `npm publish` would ship without the maintainer's 2FA approval.
+    expect(wf).not.toMatch(/(?<!stage )npm publish/);
   });
 });
 
