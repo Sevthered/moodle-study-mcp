@@ -9,12 +9,11 @@ preset.
 
 v1.0 and v1.1 tools done (`download_file`, `read_file` for PDF, Office, text; PDFium draws pages
 whose text cannot be extracted); every tool returns text only. Public README and `docs/` written.
-Windows proven on a real machine (Node 22/24/26). Release: `release.yml` (tag → all CI → draft
-GitHub Release with the tested `.mcpb` + `SHA256SUMS`) and `npm-publish.yml` (on publish, trusted
-publishing, off until `vars.NPM_PUBLISH`). The repo is public (2026-11-30). Next: first npm publish
-by hand (npm trust needs an existing package), then npm trust + `NPM_PUBLISH`, then the first tag.
-If `wiki/` exists (maintainer's private notes, not in
-git), start at `wiki/hot.md`.
+Windows proven on a real machine (Node 22/24/26). Released on GitHub and npm (see `git tag`).
+Release: `release.yml` (tag → all CI → draft GitHub Release with the tested `.mcpb` +
+`SHA256SUMS`) and `npm-publish.yml` (on publish, trusted publishing, gated by `vars.NPM_PUBLISH`).
+The repo is public. Next steps live in `wiki/hot.md` (maintainer's private notes, not in git), if
+`wiki/` exists.
 
 ## Stack
 
@@ -58,8 +57,8 @@ git), start at `wiki/hot.md`.
 - **Several sites.** Sites live in a non-secret config file with aliases and a default; every tool
   accepts an optional `site`; one site per call.
 - **Anonymised fixtures only.** No real names, emails, user IDs, course content or tokens in tests.
-- **This repo will be public.** Never commit spike output, institution-specific findings,
-  correspondence, or anything from `wiki/`. Public `docs/` is written last.
+- **This repo is public.** Never commit spike output, institution-specific findings,
+  correspondence, or anything from `wiki/`.
 - **English everywhere** — replies to the user, code, docs, commits, issues. Spanish or Catalan
   source material is input to translate, never a cue to switch language.
 
@@ -83,9 +82,6 @@ git), start at `wiki/hot.md`.
   wildcard or whole-course mode — D18/D23). Files are resolved only from Moodle's own listings and
   fetched by POST from `webservice/pluginfile.php` on the site origin (`src/files/`,
   `MoodleClient.download`). Forums and quizzes later.
-- **First milestone — walking skeleton:** HTTP client (allow-list, redaction, backoff), site config
-  + keychain, `login` tool + CLI, `list_sites`, `list_courses`, packaged as `.mcpb` and installed in
-  Claude Desktop on macOS, Windows build in CI.
 - **Tests/CI:** unit tests with anonymised fixtures; login tested against a fake Moodle + CAS server;
   a no-token-in-output test over every tool; local `smoke` against a real site before releases.
   GitHub Actions: Ubuntu on push, macOS + Windows on PRs and releases.
@@ -100,8 +96,7 @@ git), start at `wiki/hot.md`.
 - `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual|--paste]`, `status`, `logout`,
   `remove-site`, `smoke [--shape]`). No arguments = MCP server on stdio. `smoke --shape` prints the site's shape (counts only) for the benchmark (D18).
 - `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged
-  secret scan). Run before every push: GitHub Actions on this private repo shares a small Free-plan
-  budget that is often exhausted.
+  secret scan). Run before every push.
 - `npm run pack:mcpb` — `release/moodle-study-mcp-<version>.mcpb` with keychain binaries for macOS
   and Windows.
 - `npx @modelcontextprotocol/inspector node dist/index.js` — manual protocol testing.
