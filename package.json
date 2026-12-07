@@ -52,7 +52,7 @@
     "bench": "npm run build && node bench/run.ts"
   },
   "dependencies": {
-    "@hyzyla/pdfium": "3.0.0",
+    "@hyzyla/pdfium": "3.0.1",
     "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/keyring": "^2.1.2",
     "fflate": "0.8.3",
