@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Allows a push only of a commit scripts/gate passed on: the pushed commit must
+# be HEAD, the tracked files must match it, and the gate must have recorded it
+# (scripts/gate writes `git rev-parse --git-path gate-passed`). The hook does
+# not run the gate itself: a push stays fast.
+# Enable once per clone:  git config core.hooksPath .githooks
+# (that replaces .git/hooks: move any hook you keep there into .githooks).
+# A push that only deletes a branch needs no gate. Skip the hook once,
+# deliberately, with: git push --no-verify
+set -euo pipefail
+refs="$(cat)"
+head="$(git rev-parse HEAD)"
+gate=0
+while read -r _local_ref local_sha _remote_ref _remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  [[ "$local_sha" =~ ^0+$ ]] && continue            # a branch delete
+  # An annotated tag is an object of its own: compare the commit it names.
+  local_sha="$(git rev-parse "$local_sha^{commit}")"
+  if [ "$local_sha" != "$head" ]; then
+    echo "pre-push: ${local_sha:0:12} is not HEAD (${head:0:12}); the gate checks the checked-out tree." >&2
+    echo "pre-push: check out what you push, or push it with --no-verify on purpose." >&2
+    exit 1
+  fi
+  gate=1
+done <<< "$refs"
+[ "$gate" = 1 ] || exit 0
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: the tree is not clean (changes or untracked files); the gate's pass is for a clean HEAD." >&2
+  exit 1
+fi
+passed="$(cat "$(git rev-parse --git-path gate-passed)" 2>/dev/null || true)"
+if [ "$passed" != "$head" ]; then
+  echo "pre-push: scripts/gate has not passed on ${head:0:12}. Run it, then push." >&2
+  exit 1
+fi
+echo "pre-push: scripts/gate passed on ${head:0:12}."
