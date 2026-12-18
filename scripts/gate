@@ -3,10 +3,9 @@
 #
 #     scripts/gate
 #
-# First, gitleaks over the commits not on the upstream yet (gitleaks must be
-# installed; the full history is not rescanned here). Then scripts/ci-local.sh:
-# one lockfile, clean install, typecheck, tests, bundle, bundle smoke and the
-# staged-diff token scan. About 45 s on an Apple-silicon Mac (43 s on 2026-12-18).
+# First, gitleaks over the commits since the merge base with the upstream, or
+# origin/main (it stops when there is neither; gitleaks must be installed). Then scripts/ci-local.sh: one lockfile, clean install, typecheck,
+# tests, bundle, bundle smoke and the repo's own token scan over the same commits. About 45 s on an Apple-silicon Mac (43 s on 2026-12-18).
 #
 # Left out, and why:
 #   - the Windows bundle check (needs a Windows host): CI job `bundle-windows`;
@@ -30,14 +29,17 @@ was_clean=0
 clean && was_clean=1
 started=$SECONDS
 
-echo "== gitleaks (commits not on the upstream yet)"
+# Both secret scans cover what HEAD adds since its merge base with the upstream (or origin/main).
+# With neither there is no base to scan from: stop, never pass with an unpushed commit unscanned.
+if ! base=$(git merge-base '@{upstream}' HEAD 2>/dev/null) && ! base=$(git merge-base origin/main HEAD 2>/dev/null); then
+  echo "No upstream and no origin/main to scan from: run 'git fetch origin main', then the gate again." >&2
+  exit 1
+fi
+echo "== gitleaks (commits since ${base:0:12})"
 command -v gitleaks >/dev/null || { echo "gitleaks not installed: https://github.com/gitleaks/gitleaks" >&2; exit 1; }
-if git rev-parse -q --verify '@{upstream}' >/dev/null; then range='@{upstream}..HEAD'
-elif git rev-parse -q --verify origin/main >/dev/null; then range='origin/main..HEAD'
-else range='-1'; fi
-gitleaks git --no-banner --redact --log-opts="$range" .
+gitleaks git --no-banner --redact --log-opts="$base..HEAD" .
 
-scripts/ci-local.sh
+SCAN_BASE="$base" scripts/ci-local.sh
 
 echo "Gate time: $((SECONDS - started)) s"
 if [ "$was_clean" = 1 ] && clean && [ "$(git rev-parse HEAD)" = "$head_before" ]; then

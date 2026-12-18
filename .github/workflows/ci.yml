@@ -11,13 +11,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request supersedes the older run; runs on main are never cancelled.
-# The group names `ci` literally: when release.yml calls this workflow, `github.workflow` is
-# release.yml's name, so `${{ github.workflow }}-${{ github.ref }}` would equal release.yml's own
-# group and the called run would wait on its caller forever. A release's ref is a tag, which no
-# other ci run uses, and its event is `push`, so it is never cancelled either.
+# A newer push to a pull request supersedes the older run. Every other run (a push to main, a
+# release's call) gets a group of its own: GitHub keeps one pending run per group and cancels it
+# when another queues, even without cancel-in-progress, so a shared main group would drop commits.
+# `ci` is spelled out, not `github.workflow`: inside release.yml's call that is release.yml's name.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
