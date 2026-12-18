@@ -3,8 +3,8 @@
 #
 #     scripts/gate
 #
-# First, gitleaks over the commits since the merge base with the upstream, or
-# origin/main (it stops when there is neither; gitleaks must be installed). Then scripts/ci-local.sh: one lockfile, clean install, typecheck,
+# First, gitleaks over the commits since the merge base with origin/main, or the
+# upstream (it stops when there is neither; gitleaks must be installed). Then scripts/ci-local.sh: one lockfile, clean install, typecheck,
 # tests, bundle, bundle smoke and the repo's own token scan over the same commits. About 45 s on an Apple-silicon Mac (43 s on 2026-12-18).
 #
 # Left out, and why:
@@ -29,9 +29,10 @@ was_clean=0
 clean && was_clean=1
 started=$SECONDS
 
-# Both secret scans cover what HEAD adds since its merge base with the upstream (or origin/main).
-# With neither there is no base to scan from: stop, never pass with an unpushed commit unscanned.
-if ! base=$(git merge-base '@{upstream}' HEAD 2>/dev/null) && ! base=$(git merge-base origin/main HEAD 2>/dev/null); then
+# Both secret scans cover what HEAD adds since its merge base with origin/main, so a commit pushed
+# earlier with --no-verify is scanned too; the upstream is the fallback. With neither there is no
+# base to scan from: stop, never pass with a commit unscanned.
+if ! base=$(git merge-base origin/main HEAD 2>/dev/null) && ! base=$(git merge-base '@{upstream}' HEAD 2>/dev/null); then
   echo "No upstream and no origin/main to scan from: run 'git fetch origin main', then the gate again." >&2
   exit 1
 fi

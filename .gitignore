@@ -16,7 +16,8 @@ wiki
 *token*.txt
 
 # Dependencies and build output (language pending)
-node_modules/
+# No trailing slash: also the symlink a Claude Code worktree gets (.claude/settings.json).
+node_modules
 dist/
 build/
 coverage/

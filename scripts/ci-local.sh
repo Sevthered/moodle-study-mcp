@@ -29,7 +29,10 @@ step "bundle smoke (text, slide pictures and PDFium drawing through the bundled 
 node scripts/bundle-smoke.mjs "$TMP/b" test/fixtures
 
 # SCAN_BASE (set by scripts/gate): scan what HEAD adds since that commit or tree, not the staged diff.
-if [ -n "${SCAN_BASE:-}" ]; then what="commits since ${SCAN_BASE:0:12}"; diff_args=("$SCAN_BASE" HEAD)
+if [ -n "${SCAN_BASE:-}" ]; then
+  # The diff below ends in `|| true`: a base it cannot read would scan nothing and pass.
+  git rev-parse -q --verify "$SCAN_BASE^{tree}" >/dev/null || { echo "SCAN_BASE '$SCAN_BASE' is not a commit or tree here"; exit 1; }
+  what="commits since ${SCAN_BASE:0:12}"; diff_args=("$SCAN_BASE" HEAD)
 else what="staged diff"; diff_args=(--cached); fi
 step "no secrets or personal data in the $what"
 # Tokens are 32 letters/digits, private tokens 64. Known fixture values, Moodle field names and
