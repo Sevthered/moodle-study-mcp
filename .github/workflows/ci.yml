@@ -1,14 +1,24 @@
 name: ci
 
 on:
+  # Branches are checked locally by scripts/gate before a push, and here by their pull request.
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   # Release tags run these jobs through release.yml, which ships the bundle they tested.
   workflow_call:
 
 permissions:
   contents: read
+
+# A newer push to a pull request supersedes the older run; runs on main are never cancelled.
+# The group names `ci` literally: when release.yml calls this workflow, `github.workflow` is
+# release.yml's name, so `${{ github.workflow }}-${{ github.ref }}` would equal release.yml's own
+# group and the called run would wait on its caller forever. A release's ref is a tag, which no
+# other ci run uses, and its event is `push`, so it is never cancelled either.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test-linux:

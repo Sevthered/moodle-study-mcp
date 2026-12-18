@@ -96,7 +96,11 @@ The repo is public. Next steps live in `wiki/hot.md` (maintainer's private notes
 - `node dist/index.js help` — CLI (`add-site`, `sites`, `login [--manual|--paste]`, `status`, `logout`,
   `remove-site`, `smoke [--shape]`). No arguments = MCP server on stdio. `smoke --shape` prints the site's shape (counts only) for the benchmark (D18).
 - `npm run ci` — **every gate locally** (clean install, typecheck, tests, bundle, bundle smoke, staged
-  secret scan). Run before every push.
+  secret scan).
+- `scripts/gate` — gitleaks over unpushed commits, then `npm run ci`; on a clean tree it records HEAD.
+  The tracked `.githooks/pre-push` refuses a push of any HEAD the gate has not recorded. Enable once
+  per clone: `git config core.hooksPath .githooks`. Run on a clean, committed tree before every push.
+  CI runs on pushes to `main` and on pull requests only.
 - `npm run pack:mcpb` — `release/moodle-study-mcp-<version>.mcpb` with keychain binaries for macOS
   and Windows.
 - `npx @modelcontextprotocol/inspector node dist/index.js` — manual protocol testing.

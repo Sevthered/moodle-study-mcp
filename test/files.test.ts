@@ -335,11 +335,15 @@ describe('download plumbing (unit)', () => {
   });
 
   it('stops a body that grows past the cap, and a stalled body after the idle timeout', async () => {
-    const big = new MoodleClient(moodle.wwwroot, FAKE_TOKEN, { limiter: new Limiter(2, 0) });
+    const big = new MoodleClient(moodle.wwwroot, FAKE_TOKEN, { limiter: new Limiter(2, 0), downloadTimeouts: { headersMs: 5000 } });
     const url = `${moodle.wwwroot}/webservice/pluginfile.php/7/mod_resource/content/0/syllabus.pdf`;
     await expect(big.download(url, { maxBytes: 1000, write: () => {} })).rejects.toBeInstanceOf(FileTooLargeError);
     moodle.setFileMode('slow');
-    const slow = new MoodleClient(moodle.wwwroot, FAKE_TOKEN, { limiter: new Limiter(2, 0), downloadTimeouts: { idleMs: 200 } });
+    // headersMs under the test's own limit: a hang before the headers fails with its reason, not a test timeout.
+    const slow = new MoodleClient(moodle.wwwroot, FAKE_TOKEN, {
+      limiter: new Limiter(2, 0),
+      downloadTimeouts: { idleMs: 200, headersMs: 5000 },
+    });
     await expect(slow.download(url, { maxBytes: 1e9, write: () => {} })).rejects.toThrow(/stalled/);
   });
 

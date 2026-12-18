@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Every CI gate, run locally. GitHub Actions on the private repo shares a $12/month Free-plan budget
-# that is often exhausted; the cluster release CI (option-A poller) will run this same script.
+# Every CI gate, run locally. scripts/gate runs this before a push (with gitleaks first).
 # Not run here: the Windows bundle check (needs a Windows host; CI job `bundle-windows`).
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# The gate of record: what must pass before a push and before a merge.
+#
+#     scripts/gate
+#
+# First, gitleaks over the commits not on the upstream yet (gitleaks must be
+# installed; the full history is not rescanned here). Then scripts/ci-local.sh:
+# one lockfile, clean install, typecheck, tests, bundle, bundle smoke and the
+# staged-diff token scan. About 45 s on an Apple-silicon Mac (43 s on 2026-12-18).
+#
+# Left out, and why:
+#   - the Windows bundle check (needs a Windows host): CI job `bundle-windows`;
+#   - the macOS and Windows test matrix: CI runs it on pull requests.
+# No test needs a real Moodle, a network service or a secret.
+#
+# When it passes on a clean tree (tracked files equal to HEAD and no untracked
+# file outside .gitignore, before and after the run), it records HEAD in the
+# repository's git directory (`git rev-parse --git-path gate-passed`). The
+# tracked pre-push hook (.githooks/pre-push) allows a push only of a HEAD
+# recorded there: it never runs the gate itself, so a push stays fast.
+# Enable the hook once per clone with:
+#     git config core.hooksPath .githooks
+# (that replaces .git/hooks: move any hook you keep there into .githooks).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Clean: no change to a tracked file and no untracked file that is not ignored.
+clean() { [ -z "$(git status --porcelain)" ]; }
+head_before="$(git rev-parse HEAD)"
+was_clean=0
+clean && was_clean=1
+started=$SECONDS
+
+echo "== gitleaks (commits not on the upstream yet)"
+command -v gitleaks >/dev/null || { echo "gitleaks not installed: https://github.com/gitleaks/gitleaks" >&2; exit 1; }
+if git rev-parse -q --verify '@{upstream}' >/dev/null; then range='@{upstream}..HEAD'
+elif git rev-parse -q --verify origin/main >/dev/null; then range='origin/main..HEAD'
+else range='-1'; fi
+gitleaks git --no-banner --redact --log-opts="$range" .
+
+scripts/ci-local.sh
+
+echo "Gate time: $((SECONDS - started)) s"
+if [ "$was_clean" = 1 ] && clean && [ "$(git rev-parse HEAD)" = "$head_before" ]; then
+  echo "$head_before" > "$(git rev-parse --git-path gate-passed)"
+  echo "Recorded: the gate passed on ${head_before:0:12}; a push of it is allowed."
+elif [ "$(git rev-parse HEAD)" != "$head_before" ]; then
+  echo "Not recorded: HEAD moved during the run; run the gate again on the new HEAD."
+else
+  echo "Not recorded: the tree was not clean (git status shows changes or untracked files); commit them, or ignore them, and run again."
+fi
