@@ -103,6 +103,16 @@ describe.skipIf(!hasChrome)('app link opened by a page, in headless Chrome (S13)
     expect(await signIn(site)).toBe(FAKE_TOKEN);
   }, 60_000);
 
+  it('takes the link when the site writes its own launch.php address with a double slash', async () => {
+    let host = '';
+    host = await listen(0, (req, res) => {
+      const u = new URL(req.url!, 'http://x');
+      const location = u.pathname.startsWith('/m//') ? appLink(`${host}/m`, u.searchParams.get('passport') ?? '') : `${host}/m//admin/tool/mobile/launch.php${u.search}`;
+      res.writeHead(302, { location }).end();
+    });
+    expect(await signIn(`${host}/m`)).toBe(FAKE_TOKEN);
+  }, 60_000);
+
   it('refuses a correctly signed redirect that another site on the same host issued', async () => {
     let campus = '';
     let answered = 0;

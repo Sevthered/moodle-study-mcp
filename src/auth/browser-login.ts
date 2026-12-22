@@ -193,8 +193,9 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       : '';
     // Only launch.php of the added site may give the app link. That site can send the student on to
     // another Moodle; the token that one issues belongs to it and must not go to the added site.
-    const https = (u: string) => u.replace(/^http:/i, 'https:');
-    const fromThisSite = (url: string | null) => url !== null && isLaunchPhpUrl(https(url), https(opts.wwwroot));
+    // http or https, and a doubled slash, are spellings of the same address.
+    const plain = (u: string) => u.replace(/^http:/i, 'https:').replace(/(?<!:)\/{2,}/g, '/');
+    const fromThisSite = (url: string | null) => url !== null && isLaunchPhpUrl(plain(url), plain(opts.wwwroot));
     const otherSite = () =>
       new ReasonError(
         'launch-link-other-site',
