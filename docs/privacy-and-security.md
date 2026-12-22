@@ -102,7 +102,7 @@ person. Other persons can see this data in the logs.
 ### The browser profile
 
 The browser sign-in uses a new temporary browser profile. Thus, it cannot see the cookies or the
-stored passwords of your usual browser. The tool deletes the profile after the sign-in. Until then,
+stored passwords of your usual browser. The sandbox of the browser is on. The tool deletes the profile after the sign-in. Until then,
 the profile contains the session cookie of your sign-in. If the tool cannot delete the profile, the
 next sign-in removes the remaining profiles that the tool made more than 6 hours before.
 
