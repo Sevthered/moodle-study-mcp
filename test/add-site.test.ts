@@ -94,6 +94,18 @@ describe('add_site stores only an address on the host it asked (S2)', () => {
     expect(await sites.load()).toEqual(before);
   });
 
+  it('the site at the root of the host cannot rewrite the entry of a site below it', async () => {
+    await service.addSite({ url: CAMPUS, alias: 'campus' });
+    const before = await sites.load();
+    await expect(service.addSite({ url: 'https://campus.example', makeDefault: true })).rejects.toMatchObject({
+      reason: 'site-already-added',
+      message: expect.stringContaining(`${CAMPUS}, which is already added as campus`),
+    });
+    expect(await sites.load()).toEqual(before);
+    // The exact address still changes the entry, for example its alias.
+    expect((await service.addSite({ url: CAMPUS, alias: 'renamed' })).site.alias).toBe('renamed');
+  });
+
   it('still takes the exact path from the site when the host is the same', async () => {
     const { site } = await service.addSite({ url: 'https://campus.example/' });
     expect(site.wwwroot).toBe(CAMPUS);
