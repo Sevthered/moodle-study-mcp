@@ -189,15 +189,6 @@ export class Service {
       throw new ReasonError('mobile-service-off', `${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
     }
     const canonical = reportedWwwroot(wwwroot, pc);
-    // Only its own address may change an entry: the site at the root of a host can claim one below it.
-    const existing = canonical === wwwroot ? undefined : (await this.sites.load()).sites.find((s) => s.wwwroot === canonical);
-    if (existing) {
-      throw new ReasonError(
-        'site-already-added',
-        `${wwwroot} says that its address is ${clip(canonical, 300)}, which is already added as ${existing.alias}. Nothing was changed. To change that site, add it with that address.`,
-        true,
-      );
-    }
     const methods = loginMethodsFor(pc.typeoflogin, preset?.id);
     const site: Site = {
       alias,
@@ -208,7 +199,7 @@ export class Service {
       loginMethods: methods,
       addedAt: new Date().toISOString(),
     };
-    const config = await this.sites.upsert(site, input.makeDefault ?? false);
+    const config = await this.sites.upsert(site, input.makeDefault ?? false, wwwroot);
     // The stored entry, which keeps some fields of the one it replaced.
     const stored = config.sites.find((s) => s.wwwroot === canonical) ?? site;
     return { site: stored, isDefault: config.defaultSite === stored.alias };

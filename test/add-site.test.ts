@@ -106,6 +106,13 @@ describe('add_site stores only an address on the host it asked (S2)', () => {
     expect((await service.addSite({ url: CAMPUS, alias: 'renamed' })).site.alias).toBe('renamed');
   });
 
+  it('two calls at the same time cannot get past that check', async () => {
+    const [exact, root] = await Promise.allSettled([service.addSite({ url: CAMPUS, alias: 'campus' }), service.addSite({ url: 'https://campus.example' })]);
+    expect(exact.status).toBe('fulfilled');
+    expect(root).toMatchObject({ status: 'rejected', reason: { reason: 'site-already-added' } });
+    expect((await sites.load()).sites).toEqual([expect.objectContaining({ alias: 'campus', wwwroot: CAMPUS })]);
+  });
+
   it('still takes the exact path from the site when the host is the same', async () => {
     const { site } = await service.addSite({ url: 'https://campus.example/' });
     expect(site.wwwroot).toBe(CAMPUS);
