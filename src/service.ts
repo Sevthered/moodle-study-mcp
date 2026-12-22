@@ -4,7 +4,7 @@ import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSour
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
 import { signatureBases } from './auth/apptoken.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
-import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
+import { getPublicConfig, LOGIN_VIA_APP, type PublicConfig } from './moodle/public-config.js';
 import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
 import { downloadSettings } from './files/settings.js';
 import { envSetting } from './config/env.js';
@@ -48,6 +48,8 @@ export interface ServiceDeps {
   fetch?: FetchLike;
   browserLogin?: (opts: BrowserLoginOptions) => Promise<string>;
   limiterFactory?: () => Limiter;
+  /** Tests and the benchmark only: lets the add_site tool take their http://127.0.0.1 site. No tool can set it. */
+  allowHttp?: boolean;
 }
 
 /** Fields we keep from core_webservice_get_site_info: the student's own, nothing secret. */
@@ -110,12 +112,29 @@ export function otherLogins(site: Site): string {
   return ways.length ? `In a terminal, run ${ways.join(' or ')}.` : 'No other sign-in method is available for this site.';
 }
 
+/**
+ * The site's own address, as its public config gives it (the launch signature needs the exact one).
+ * It is only the site's claim, so it counts only when it is the address that was asked, or one below
+ * it (asked for the host, got its /moodle). Otherwise another host, or another path on a shared host,
+ * could rewrite the entry of another site, or make the tool store an address on this computer.
+ */
+function reportedWwwroot(asked: string, pc: PublicConfig): string {
+  const reported = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || asked);
+  if (reported === asked || reported.startsWith(`${asked}/`)) return reported;
+  throw new ReasonError(
+    'site-address-differs',
+    `${asked} says that its address is ${clip(reported, 300)}, which is a different site. Nothing was added. If that is the correct address of the Moodle site, add that address instead.`,
+    true,
+  );
+}
+
 export class Service {
   readonly sites: SiteStore;
   readonly tokens: TokenStore;
   private readonly fetch: FetchLike;
   private readonly browserLogin: (opts: BrowserLoginOptions) => Promise<string>;
   private readonly limiterFactory: () => Limiter;
+  private readonly allowHttp: boolean;
   private readonly cache = new TtlCache();
   /** read_file page texts: at most 8 files (up to ~4 MB each at the 2M-char cap). */
   private readonly readCache = new TtlCache(Date.now, 8);
@@ -138,11 +157,13 @@ export class Service {
     this.fetch = deps.fetch ?? ((u, i) => fetch(u, i));
     this.browserLogin = deps.browserLogin ?? captureTokenViaBrowser;
     this.limiterFactory = deps.limiterFactory ?? (() => new Limiter());
+    this.allowHttp = deps.allowHttp ?? false;
   }
 
   // ---- sites ---------------------------------------------------------------------------------
 
-  async addSite(input: { url?: string; preset?: string; year?: string; alias?: string; makeDefault?: boolean }) {
+  /** `allowHttp`: the command line only. An http address is always on this computer (normalizeWwwroot). */
+  async addSite(input: { url?: string; preset?: string; year?: string; alias?: string; makeDefault?: boolean; allowHttp?: boolean }) {
     let wwwroot: string;
     let preset: (typeof PRESETS)[string] | undefined;
     let alias = input.alias;
@@ -155,6 +176,9 @@ export class Service {
       alias ??= year;
     } else if (input.url) {
       wwwroot = normalizeWwwroot(input.url);
+      if (wwwroot.startsWith('http:') && !(input.allowHttp ?? this.allowHttp)) {
+        throw new ReasonError('http-needs-cli', 'A site with an http:// address (on this computer, for tests) can be added only in a terminal: moodle-study-mcp add-site <url>.');
+      }
     } else {
       throw new ReasonError('bad-add-site-args', 'Give either url or preset.');
     }
@@ -165,7 +189,7 @@ export class Service {
     if (!pc.enablewebservices || !pc.enablemobilewebservice) {
       throw new ReasonError('mobile-service-off', `${wwwroot} has the Moodle mobile web service disabled; this tool cannot work there.`);
     }
-    const canonical = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || wwwroot);
+    const canonical = reportedWwwroot(wwwroot, pc);
     const methods = loginMethodsFor(pc.typeoflogin, preset?.id);
     const site: Site = {
       alias,
@@ -176,8 +200,10 @@ export class Service {
       loginMethods: methods,
       addedAt: new Date().toISOString(),
     };
-    const config = await this.sites.upsert(site, input.makeDefault ?? false);
-    return { site, isDefault: config.defaultSite === site.alias };
+    const config = await this.sites.upsert(site, input.makeDefault ?? false, { asked: wwwroot, rename: input.alias !== undefined });
+    // The stored entry, which keeps some fields of the one it replaced.
+    const stored = config.sites.find((s) => s.wwwroot === canonical) ?? site;
+    return { site: stored, isDefault: config.defaultSite === stored.alias };
   }
 
   /**

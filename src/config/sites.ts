@@ -4,6 +4,7 @@ import path from 'node:path';
 import { configDir } from './paths.js';
 import type { LoginMethod } from '../presets.js';
 import { ReasonError } from '../errors.js';
+import { clip } from '../text.js';
 
 export interface Site {
   alias: string;
@@ -56,6 +57,21 @@ export function aliasFor(wwwroot: string): string {
   return (last ?? u.hostname).toLowerCase().replace(/[^a-z0-9._-]/g, '-');
 }
 
+/**
+ * What adding the same address again must not lose: the record that the student signed in to it, and
+ * the preset it came from (with the preset's sign-in methods) when it is added again by its URL.
+ */
+function keepRecords(site: Site, replaced: Site | undefined): Site {
+  if (!replaced) return site;
+  const kept = { ...site };
+  if (replaced.confirmedAt && !site.confirmedAt) kept.confirmedAt = replaced.confirmedAt;
+  if (replaced.preset && !site.preset) {
+    kept.preset = replaced.preset;
+    kept.loginMethods = replaced.loginMethods;
+  }
+  return kept;
+}
+
 export class SiteStore {
   constructor(private readonly file = path.join(configDir(), 'sites.json')) {}
 
@@ -104,13 +120,29 @@ export class SiteStore {
    * Adds a site, or replaces the entry with the same wwwroot (which may rename its alias; the
    * keychain item is keyed by wwwroot, so it stays valid). Refuses to point an existing alias at a
    * different wwwroot: that would drop the old site from the config and orphan its keychain item.
+   * `given.asked` is the address that was given for the site. Only its own address may change an entry,
+   * because the site at the root of a host can claim the address of one below it: with another address
+   * a stored entry stays as it is (it can become the default), and a new alias is refused.
    */
-  upsert(site: Site, makeDefault: boolean): Promise<SitesConfig> {
-    return this.exclusive(() => this.upsertNow(site, makeDefault));
+  upsert(site: Site, makeDefault: boolean, given: { asked: string; rename: boolean } = { asked: site.wwwroot, rename: true }): Promise<SitesConfig> {
+    return this.exclusive(() => this.upsertNow(site, makeDefault, given));
   }
 
-  private async upsertNow(site: Site, makeDefault: boolean): Promise<SitesConfig> {
+  private async upsertNow(site: Site, makeDefault: boolean, given: { asked: string; rename: boolean }): Promise<SitesConfig> {
     const config = await this.load();
+    const replaced = config.sites.find((s) => s.wwwroot === site.wwwroot);
+    if (replaced && given.asked !== site.wwwroot) {
+      if (!given.rename || site.alias === replaced.alias) {
+        const next = makeDefault ? { ...config, defaultSite: replaced.alias } : config;
+        if (makeDefault) await this.save(next);
+        return next;
+      }
+      throw new ReasonError(
+        'site-already-added',
+        `${given.asked} says that its address is ${clip(site.wwwroot, 300)}, which is already added as ${replaced.alias}. Nothing was changed. To change that site, add it with that address.`,
+        true,
+      );
+    }
     const clash = config.sites.find((s) => s.alias === site.alias && s.wwwroot !== site.wwwroot);
     if (clash) {
       throw new ReasonError('alias-taken', 
@@ -123,13 +155,11 @@ export class SiteStore {
         `Alias "${site.alias}" is too close to "${envClash.alias}": both map to the environment variable MOODLE_TOKEN_${envSuffix(site.alias)}. Choose another alias.`,
       );
     }
-    const replaced = config.sites.find((s) => s.wwwroot === site.wwwroot);
     const others = config.sites.filter((s) => s.wwwroot !== site.wwwroot);
     const defaultWasReplaced = replaced !== undefined && config.defaultSite === replaced.alias;
     const next: SitesConfig = {
       ...config,
-      // Adding the same address again keeps the record that the student signed in to it.
-      sites: [...others, replaced?.confirmedAt && !site.confirmedAt ? { ...site, confirmedAt: replaced.confirmedAt } : site],
+      sites: [...others, keepRecords(site, replaced)],
       defaultSite: makeDefault || defaultWasReplaced || !config.defaultSite ? site.alias : config.defaultSite,
     };
     await this.save(next);

@@ -19,6 +19,21 @@ open Moodle, for example `https://moodle.example.edu` or `https://campus.example
 The address starts with `http://`. The tool accepts only `https://` addresses. It accepts `http://`
 only for `localhost`, for tests. Give the address with `https://`.
 
+### `A site with an http:// address (on this computer, for tests) can be added only in a terminal …`
+
+The assistant cannot add an `http://localhost` address. In a terminal, run
+`npx moodle-study-mcp add-site <url>`.
+
+### `… says that its address is …, which is a different site. Nothing was added.`
+
+The site tells the tool that its address is not the address that you gave. There are two possible
+causes:
+
+- You gave a different form of the address, for example `https://example.edu` for
+  `https://www.example.edu`. If the second address in the message is the address of your Moodle site,
+  add that address.
+- The site is not your Moodle site, but it gives the address of a different site. Do not add it.
+
 ## Sign in
 
 ### The browser shows a page about the address of the site

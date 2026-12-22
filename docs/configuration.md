@@ -27,7 +27,8 @@ To make a site the default site, use one of these methods:
   `add_site` with `make_default`.
 - Run `npx moodle-study-mcp add-site <url> --default`.
 
-The tool accepts only `https://` addresses. It accepts `http://` only for `localhost`, for tests.
+The tool accepts only `https://` addresses. It accepts `http://` only for `localhost`, for tests, and
+only when you add the site with the command line.
 
 ## Optional values
 

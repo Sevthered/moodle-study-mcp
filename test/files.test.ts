@@ -52,6 +52,7 @@ beforeEach(async () => {
     sites: new SiteStore(path.join(dir, 'sites.json')),
     tokens: new MemoryTokenStore(),
     limiterFactory: () => new Limiter(2, 0),
+    allowHttp: true,
     browserLogin: async () => FAKE_TOKEN,
   });
   const [a, b] = InMemoryTransport.createLinkedPair();

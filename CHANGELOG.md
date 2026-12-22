@@ -13,6 +13,16 @@ This file gives the changes that students and contributors can see. The format f
   Now the browser sign-in uses a token only if the site that you added gave it. For the manual method,
   the terminal tells you how to make sure of this.
 - The browser for the sign-in started without the Chrome sandbox. Now the sandbox is on.
+- `add_site` could change the entry of a site that you added before, if the assistant added a different
+  site that gave the address of the first site as its own. The token did not go to the different site.
+  Now the tool adds a site only if the site gives the address that you gave, or an address below it.
+- The assistant can no longer add an `http://localhost` address. Use the command line for these
+  addresses.
+
+### Fixed
+
+- When you add a site from a preset again with its address, the site keeps the preset and its sign-in
+  methods.
 
 ## [1.0.1] - 2026-12-01
 

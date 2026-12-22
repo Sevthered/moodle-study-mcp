@@ -20,7 +20,7 @@ const site = await startBenchSite(JSON.parse(fs.readFileSync(path.join(ROOT, 'be
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-probe-'));
 Object.assign(process.env, { MOODLE_URL: site.wwwroot, MOODLE_TOKEN: TOKEN, MOODLE_DOWNLOAD_DIR: path.join(tmp, 'dl') });
 fs.mkdirSync(path.join(tmp, 'dl'));
-const service = new Service({ sites: new SiteStore(path.join(tmp, 'sites.json')) });
+const service = new Service({ sites: new SiteStore(path.join(tmp, 'sites.json')), allowHttp: true });
 const [a, b] = InMemoryTransport.createLinkedPair();
 await createServer(service).connect(a);
 const client = new Client({ name: 'probe', version: '0' });

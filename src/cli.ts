@@ -81,7 +81,7 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
         return 0;
       case 'add-site': {
         const url = args[0] && !args[0].startsWith('--') ? args[0] : undefined;
-        const r = await service.addSite({ url, preset: flag(args, '--preset'), year: flag(args, '--year'), alias: flag(args, '--alias'), makeDefault: args.includes('--default') });
+        const r = await service.addSite({ url, preset: flag(args, '--preset'), year: flag(args, '--year'), alias: flag(args, '--alias'), makeDefault: args.includes('--default'), allowHttp: true });
         say(`Added ${r.site.alias} — ${r.site.sitename} <${r.site.wwwroot}>${r.isDefault ? ' (default)' : ''}. Login methods: ${r.site.loginMethods.join(', ')}.`);
         return 0;
       }

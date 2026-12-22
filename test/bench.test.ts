@@ -19,7 +19,7 @@ beforeAll(async () => {
   site = await startBenchSite(shape);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mss-bench-'));
   const tokens = new MemoryTokenStore();
-  service = new Service({ sites: new SiteStore(path.join(dir, 'sites.json')), tokens, limiterFactory: () => new Limiter(4, 0) });
+  service = new Service({ sites: new SiteStore(path.join(dir, 'sites.json')), tokens, limiterFactory: () => new Limiter(4, 0), allowHttp: true });
   const { site: s } = await service.addSite({ url: site.wwwroot });
   await tokens.set(s, TOKEN);
 });
