@@ -4,6 +4,14 @@ This file gives the changes that students and contributors can see. The format f
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- A site that you added could send you to the sign-in page of a different Moodle site and then receive
+  the token of that site. For this, you had to add the dangerous site and confirm its address first.
+  Now the tool uses a token only if the site that you added gave it.
+
 ## [1.0.1] - 2026-12-01
 
 ### Fixed

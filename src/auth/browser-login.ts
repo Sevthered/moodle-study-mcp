@@ -8,7 +8,7 @@ import { ReasonError } from '../errors.js';
 
 export interface BrowserLoginOptions {
   wwwroot: string;
-  /** Extra signature bases the site reports (httpswwwroot). */
+  /** Other spellings of `wwwroot` that may sign the app link (signatureBases). */
   altWwwroots?: string[];
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -106,6 +106,15 @@ export function isLaunchPhpUrl(url: string, wwwroot: string): boolean {
     return u.origin + u.pathname === `${wwwroot}/admin/tool/mobile/launch.php`;
   } catch {
     return false;
+  }
+}
+
+/** The page that made a request; null when it has none (a service worker, a page that is gone). */
+function requestingPage(req: { frame(): { url(): string } }): string | null {
+  try {
+    return req.frame().url();
+  } catch {
+    return null;
   }
 }
 
@@ -208,8 +217,19 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
         }
       });
       // HTML variant (iOS user agent or confirmed=1): the page clicks a #launchapp link.
+      // Only launch.php of this site may do that. The added site can send the student on to another
+      // Moodle; the token that one issues belongs to it and must not go to the added site.
+      const https = (u: string) => u.replace(/^http:/i, 'https:');
       page.on('request', (req) => {
-        if (APP_LAUNCH.test(req.url())) resolve(req.url());
+        if (!APP_LAUNCH.test(req.url())) return;
+        const from = requestingPage(req);
+        if (from && isLaunchPhpUrl(https(from), https(opts.wwwroot))) return resolve(req.url());
+        reject(
+          new ReasonError(
+            'launch-link-other-site',
+            `The sign-in ended on a different site, not on ${opts.wwwroot}, so its token was not used. Make sure that ${opts.wwwroot} is the address of the Moodle site.`,
+          ),
+        );
       });
       context.on('close', () => reject(new ReasonError('login-browser-closed', `The browser was closed before the login finished.${pasteHint}`)));
       const timer = setTimeout(
