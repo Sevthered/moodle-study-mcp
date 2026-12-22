@@ -58,7 +58,7 @@
     "fflate": "0.8.4",
     "jpeg-js": "0.4.4",
     "playwright-core": "^1.65.1",
-    "unpdf": "2.2.3",
+    "unpdf": "3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
