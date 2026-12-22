@@ -31,6 +31,7 @@ beforeEach(() => {
   claims = {
     'campus.example': { wwwroot: CAMPUS, httpswwwroot: CAMPUS, sitename: 'Campus', typeoflogin: 2 },
     'e-aules.uab.cat': { wwwroot: PRESET, httpswwwroot: PRESET, sitename: 'Preset campus', typeoflogin: 2 },
+    'first.example': { wwwroot: 'https://first.example', sitename: 'First', typeoflogin: 2 },
     localhost: { wwwroot: 'http://localhost:8080', httpswwwroot: 'http://localhost:8080', sitename: 'Local', typeoflogin: 2 },
   };
   sites = new SiteStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mss-add-')), 'sites.json'));
@@ -97,7 +98,11 @@ describe('add_site stores only an address on the host it asked (S2)', () => {
   it('the site at the root of the host cannot rewrite the entry of a site below it', async () => {
     await service.addSite({ url: CAMPUS, alias: 'campus' });
     const before = await sites.load();
-    await expect(service.addSite({ url: 'https://campus.example', makeDefault: true })).rejects.toMatchObject({
+    claims['campus.example'] = { ...claims['campus.example'], sitename: 'Other name', typeoflogin: 1 };
+    const again = await service.addSite({ url: 'https://campus.example' });
+    expect(again).toEqual({ site: before.sites[0], isDefault: true });
+    // A new name for the entry is a change: that needs its own address.
+    await expect(service.addSite({ url: 'https://campus.example', alias: 'other' })).rejects.toMatchObject({
       reason: 'site-already-added',
       message: expect.stringContaining(`${CAMPUS}, which is already added as campus`),
     });
@@ -106,10 +111,19 @@ describe('add_site stores only an address on the host it asked (S2)', () => {
     expect((await service.addSite({ url: CAMPUS, alias: 'renamed' })).site.alias).toBe('renamed');
   });
 
+  it('the same call works again, also to make the site the default', async () => {
+    await service.addSite({ url: 'https://first.example' });
+    const added = await service.addSite({ url: 'https://campus.example' });
+    expect(added.isDefault).toBe(false);
+    expect(await service.addSite({ url: 'https://campus.example' })).toEqual(added);
+    expect(await service.addSite({ url: 'https://campus.example', makeDefault: true })).toEqual({ ...added, isDefault: true });
+    expect((await sites.load()).defaultSite).toBe(added.site.alias);
+  });
+
   it('two calls at the same time cannot get past that check', async () => {
     const [exact, root] = await Promise.allSettled([service.addSite({ url: CAMPUS, alias: 'campus' }), service.addSite({ url: 'https://campus.example' })]);
     expect(exact.status).toBe('fulfilled');
-    expect(root).toMatchObject({ status: 'rejected', reason: { reason: 'site-already-added' } });
+    expect(root).toMatchObject({ status: 'fulfilled', value: { site: { alias: 'campus' } } });
     expect((await sites.load()).sites).toEqual([expect.objectContaining({ alias: 'campus', wwwroot: CAMPUS })]);
   });
 

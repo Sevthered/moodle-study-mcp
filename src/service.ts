@@ -199,7 +199,7 @@ export class Service {
       loginMethods: methods,
       addedAt: new Date().toISOString(),
     };
-    const config = await this.sites.upsert(site, input.makeDefault ?? false, wwwroot);
+    const config = await this.sites.upsert(site, input.makeDefault ?? false, { asked: wwwroot, rename: input.alias !== undefined });
     // The stored entry, which keeps some fields of the one it replaced.
     const stored = config.sites.find((s) => s.wwwroot === canonical) ?? site;
     return { site: stored, isDefault: config.defaultSite === stored.alias };

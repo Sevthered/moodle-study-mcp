@@ -120,20 +120,26 @@ export class SiteStore {
    * Adds a site, or replaces the entry with the same wwwroot (which may rename its alias; the
    * keychain item is keyed by wwwroot, so it stays valid). Refuses to point an existing alias at a
    * different wwwroot: that would drop the old site from the config and orphan its keychain item.
-   * `asked` is the address that was given for the site: only its own address may change an entry,
-   * because the site at the root of a host can claim the address of one below it.
+   * `given.asked` is the address that was given for the site. Only its own address may change an entry,
+   * because the site at the root of a host can claim the address of one below it: with another address
+   * a stored entry stays as it is (it can become the default), and a new alias is refused.
    */
-  upsert(site: Site, makeDefault: boolean, asked = site.wwwroot): Promise<SitesConfig> {
-    return this.exclusive(() => this.upsertNow(site, makeDefault, asked));
+  upsert(site: Site, makeDefault: boolean, given: { asked: string; rename: boolean } = { asked: site.wwwroot, rename: true }): Promise<SitesConfig> {
+    return this.exclusive(() => this.upsertNow(site, makeDefault, given));
   }
 
-  private async upsertNow(site: Site, makeDefault: boolean, asked: string): Promise<SitesConfig> {
+  private async upsertNow(site: Site, makeDefault: boolean, given: { asked: string; rename: boolean }): Promise<SitesConfig> {
     const config = await this.load();
     const replaced = config.sites.find((s) => s.wwwroot === site.wwwroot);
-    if (replaced && asked !== site.wwwroot) {
+    if (replaced && given.asked !== site.wwwroot) {
+      if (!given.rename || site.alias === replaced.alias) {
+        const next = makeDefault ? { ...config, defaultSite: replaced.alias } : config;
+        if (makeDefault) await this.save(next);
+        return next;
+      }
       throw new ReasonError(
         'site-already-added',
-        `${asked} says that its address is ${clip(site.wwwroot, 300)}, which is already added as ${replaced.alias}. Nothing was changed. To change that site, add it with that address.`,
+        `${given.asked} says that its address is ${clip(site.wwwroot, 300)}, which is already added as ${replaced.alias}. Nothing was changed. To change that site, add it with that address.`,
         true,
       );
     }
