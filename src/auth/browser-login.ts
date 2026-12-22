@@ -187,13 +187,23 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
     const pasteHint = opts.viaLoginPage
       ? ' If this keeps happening, sign in with a token instead: run "moodle-study-mcp login --paste" in a terminal.'
       : '';
+    // Only launch.php of the added site may give the app link. That site can send the student on to
+    // another Moodle; the token that one issues belongs to it and must not go to the added site.
+    const https = (u: string) => u.replace(/^http:/i, 'https:');
+    const fromThisSite = (url: string | null) => url !== null && isLaunchPhpUrl(https(url), https(opts.wwwroot));
+    const otherSite = () =>
+      new ReasonError(
+        'launch-link-other-site',
+        `The sign-in ended on a different site, not on ${opts.wwwroot}, so its token was not used. Make sure that ${opts.wwwroot} is the address of the Moodle site.`,
+      );
     const captured = new Promise<string>((resolve, reject) => {
       cdp.on('Fetch.requestPaused', async (event) => {
         const headers = event.responseHeaders ?? [];
         const location = headers.find((h) => h.name.toLowerCase() === 'location')?.value;
         const status = event.responseStatusCode ?? 0;
         if (location && APP_LAUNCH.test(location)) {
-          resolve(location);
+          if (fromThisSite(event.request.url)) resolve(location);
+          else reject(otherSite());
           await cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Aborted' }).catch(() => {});
         } else if (opts.viaLoginPage && location && status >= 300 && status < 400 && isTestSessionUrl(event.request.url, opts.wwwroot)) {
           // Login just completed: go to launch.php before any page renders and clears justloggedin.
@@ -217,19 +227,10 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
         }
       });
       // HTML variant (iOS user agent or confirmed=1): the page clicks a #launchapp link.
-      // Only launch.php of this site may do that. The added site can send the student on to another
-      // Moodle; the token that one issues belongs to it and must not go to the added site.
-      const https = (u: string) => u.replace(/^http:/i, 'https:');
       page.on('request', (req) => {
         if (!APP_LAUNCH.test(req.url())) return;
-        const from = requestingPage(req);
-        if (from && isLaunchPhpUrl(https(from), https(opts.wwwroot))) return resolve(req.url());
-        reject(
-          new ReasonError(
-            'launch-link-other-site',
-            `The sign-in ended on a different site, not on ${opts.wwwroot}, so its token was not used. Make sure that ${opts.wwwroot} is the address of the Moodle site.`,
-          ),
-        );
+        if (fromThisSite(requestingPage(req))) resolve(req.url());
+        else reject(otherSite());
       });
       context.on('close', () => reject(new ReasonError('login-browser-closed', `The browser was closed before the login finished.${pasteHint}`)));
       const timer = setTimeout(

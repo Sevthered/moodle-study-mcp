@@ -65,6 +65,8 @@ describe('a site that claims the address of another site at sign-in (S13)', () =
     const readHidden = async () => appLink(CAMPUS, /passport=([a-f0-9]+)/.exec(lines.join('\n'))![1]!);
     expect(await runCli(['login', '--manual'], t.service, { out: say, err: say, readHidden })).toBe(1);
     expect(lines.join('\n')).toMatch(/Signature check failed/);
+    // The pasted link cannot show which page issued it, so the student is told how to see that.
+    expect(lines.join('\n')).toContain(`must start with ${OTHER}/admin/tool/mobile/launch.php`);
     expect(t.sent).toEqual([]);
     expect(t.tokens.items.size).toBe(0);
   });
@@ -99,6 +101,20 @@ describe.skipIf(!hasChrome)('app link opened by a page, in headless Chrome (S13)
     let site = '';
     site = await listen(0, launchPage(() => site));
     expect(await signIn(site)).toBe(FAKE_TOKEN);
+  }, 60_000);
+
+  it('refuses a correctly signed redirect that another site on the same host issued', async () => {
+    let campus = '';
+    let answered = 0;
+    campus = await listen(0, (req, res) => {
+      const u = new URL(req.url!, 'http://x');
+      const passport = u.searchParams.get('passport') ?? '';
+      if (u.pathname.startsWith('/~other/')) return void res.writeHead(302, { location: `/admin/tool/mobile/launch.php?passport=/~other${passport}` }).end();
+      answered++;
+      res.writeHead(302, { location: appLink(campus, passport) }).end();
+    });
+    await expect(signIn(`${campus}/~other`)).rejects.toMatchObject({ reason: 'launch-link-other-site' });
+    expect(answered).toBeGreaterThan(0);
   }, 60_000);
 
   it('refuses a correctly signed link that another site issued', async () => {
