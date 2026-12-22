@@ -2,6 +2,7 @@ import { TtlCache, TTL } from './cache.js';
 import { SiteStore, aliasFor, normalizeWwwroot, type Site } from './config/sites.js';
 import { KeychainUnavailableError, OsTokenStore, type TokenStore, type TokenSource } from './auth/token-store.js';
 import { captureTokenViaBrowser, type BrowserLoginOptions } from './auth/browser-login.js';
+import { signatureBases } from './auth/apptoken.js';
 import { MoodleClient, type FetchLike } from './moodle/client.js';
 import { getPublicConfig, LOGIN_VIA_APP } from './moodle/public-config.js';
 import { AuthExpiredError, FileGoneError, FileTooLargeError, MoodleError, NotSignedInError } from './moodle/errors.js';
@@ -233,7 +234,7 @@ export class Service {
     const confirm = !site.preset && !site.confirmedAt && !(await this.tokens.get(site).catch(() => null));
     const token = await this.browserLogin({
       wwwroot: site.wwwroot,
-      altWwwroots: [pc.wwwroot, pc.httpswwwroot ?? ''],
+      altWwwroots: signatureBases(site.wwwroot, [pc.wwwroot, pc.httpswwwroot]),
       viaLoginPage: pc.typeoflogin === LOGIN_VIA_APP,
       confirmHost: confirm ? new URL(site.wwwroot).host : undefined,
       signal,
