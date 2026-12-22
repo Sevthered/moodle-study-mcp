@@ -1,6 +1,6 @@
 import readline from 'node:readline';
 import { Service, otherLogins } from './service.js';
-import { decodeAppToken, isMoodleToken, launchUrl, newPassport } from './auth/apptoken.js';
+import { decodeAppToken, isMoodleToken, launchUrl, newPassport, signatureBases } from './auth/apptoken.js';
 import { redact } from './redact.js';
 import { VERSION } from './server.js';
 import { PRESETS } from './presets.js';
@@ -110,9 +110,10 @@ export async function runCli(argv: string[], service = new Service(), io: CliIo 
           const passport = newPassport();
           say(`1. Open this address in your browser and sign in:\n\n   ${launchUrl(s.wwwroot, passport, true)}\n`);
           say('2. On the page that says the app is launching, right-click the link "Click here to launch the app" and copy the link address.');
+          say(`   The address of that page must start with ${s.wwwroot}/admin/tool/mobile/launch.php. If it does not, stop: the page is from a different site.`);
           say('   (Your browser may also ask to open an app — cancel that.)');
           const pasted = await io.readHidden('3. Paste the link here (input is hidden) and press Enter: ');
-          const token = decodeAppToken(pasted, [s.wwwroot, pc.wwwroot, pc.httpswwwroot ?? ''], passport);
+          const token = decodeAppToken(pasted, signatureBases(s.wwwroot, [pc.wwwroot, pc.httpswwwroot]), passport);
           const r = await service.storeVerified(s, token);
           say(`Signed in to ${r.site.alias} as ${r.info.fullname}. Token stored in the OS keychain.`);
           return 0;

@@ -100,7 +100,8 @@ Use this method only if your site lets you use it.
 1. Run `npx moodle-study-mcp login --manual`. The tool shows a link.
 2. Open the link in a browser.
 3. Sign in.
-4. Find the page that tells you that the app starts.
+4. Find the page that tells you that the app starts. Make sure that the address of this page is the
+   address of the site in the link from step 1. If it is not the same, stop.
 5. Right-click **Click here to launch the app**.
 6. Copy the link address.
 7. Paste the link into the terminal. The terminal does not show the text that you paste.
