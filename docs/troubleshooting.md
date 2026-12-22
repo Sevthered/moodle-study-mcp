@@ -26,7 +26,7 @@ The assistant cannot add an `http://localhost` address. In a terminal, run
 
 ### `… says that its address is …, which is a different site. Nothing was added.`
 
-The site that you gave tells the tool that its address is on a different host. There are two possible
+The site tells the tool that its address is not the address that you gave. There are two possible
 causes:
 
 - You gave a different form of the address, for example `https://example.edu` for

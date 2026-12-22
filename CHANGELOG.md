@@ -10,7 +10,7 @@ This file gives the changes that students and contributors can see. The format f
 
 - `add_site` could change the entry of a site that you added before, if the assistant added a different
   site that gave the address of the first site as its own. The token did not go to the different site.
-  Now the tool adds a site only if the site gives an address on the same host that you gave.
+  Now the tool adds a site only if the site gives the address that you gave, or an address below it.
 - The assistant can no longer add an `http://localhost` address. Use the command line for these
   addresses.
 

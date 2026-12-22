@@ -85,6 +85,15 @@ describe('add_site stores only an address on the host it asked (S2)', () => {
     expect((err as Error).message.length).toBeLessThan(1_000);
   });
 
+  it('another path on the same host cannot rewrite the entry either', async () => {
+    await service.addSite({ url: CAMPUS, alias: 'campus' });
+    const before = await sites.load();
+    for (const url of ['https://campus.example/~other', 'https://campus.example/2026', 'https://campus.example/2025-26']) {
+      await expect(service.addSite({ url, alias: 'other' }), url).rejects.toMatchObject({ reason: 'site-address-differs' });
+    }
+    expect(await sites.load()).toEqual(before);
+  });
+
   it('still takes the exact path from the site when the host is the same', async () => {
     const { site } = await service.addSite({ url: 'https://campus.example/' });
     expect(site.wwwroot).toBe(CAMPUS);

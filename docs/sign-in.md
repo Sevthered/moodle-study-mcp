@@ -16,8 +16,9 @@ The tool makes sure that the site has the mobile web service on. It also reads t
 of the site (without a sign-in) to find the sign-in methods that the site has. At this step, the tool
 keeps no token or password.
 
-The configuration of the site also gives the address of the site. If this address is on a different
-host, the tool does not add the site. It shows you the two addresses.
+The configuration of the site also gives the address of the site. This must be the address that you
+gave, or an address below it. If it is not, the tool does not add the site. It shows you the two
+addresses.
 
 ### Presets
 

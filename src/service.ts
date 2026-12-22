@@ -113,12 +113,13 @@ export function otherLogins(site: Site): string {
 
 /**
  * The site's own address, as its public config gives it (the launch signature needs the exact one).
- * It is only the site's claim, so it counts only on the origin that was asked: otherwise any host
+ * It is only the site's claim, so it counts only when it is the address that was asked, or one below
+ * it (asked for the host, got its /moodle). Otherwise another host, or another path on a shared host,
  * could rewrite the entry of another site, or make the tool store an address on this computer.
  */
 function reportedWwwroot(asked: string, pc: PublicConfig): string {
   const reported = normalizeWwwroot(pc.httpswwwroot || pc.wwwroot || asked);
-  if (new URL(reported).origin === new URL(asked).origin) return reported;
+  if (reported === asked || reported.startsWith(`${asked}/`)) return reported;
   throw new ReasonError(
     'site-address-differs',
     `${asked} says that its address is ${clip(reported, 300)}, which is a different site. Nothing was added. If that is the correct address of the Moodle site, add that address instead.`,
@@ -160,7 +161,7 @@ export class Service {
 
   // ---- sites ---------------------------------------------------------------------------------
 
-  /** `allowHttp`: the command line only. The assistant must not make requests to services on this computer. */
+  /** `allowHttp`: the command line only. An http address is always on this computer (normalizeWwwroot). */
   async addSite(input: { url?: string; preset?: string; year?: string; alias?: string; makeDefault?: boolean; allowHttp?: boolean }) {
     let wwwroot: string;
     let preset: (typeof PRESETS)[string] | undefined;
