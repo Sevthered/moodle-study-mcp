@@ -41,6 +41,7 @@ async function connect() {
     sites: new SiteStore(path.join(dir, 'sites.json')),
     tokens,
     limiterFactory: () => new Limiter(2, 0),
+    allowHttp: true,
     browserLogin: (opts) => browserLogin(opts),
   });
   const [a, b] = InMemoryTransport.createLinkedPair();

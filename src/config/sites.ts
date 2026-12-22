@@ -56,6 +56,21 @@ export function aliasFor(wwwroot: string): string {
   return (last ?? u.hostname).toLowerCase().replace(/[^a-z0-9._-]/g, '-');
 }
 
+/**
+ * What adding the same address again must not lose: the record that the student signed in to it, and
+ * the preset it came from (with the preset's sign-in methods) when it is added again by its URL.
+ */
+function keepRecords(site: Site, replaced: Site | undefined): Site {
+  if (!replaced) return site;
+  const kept = { ...site };
+  if (replaced.confirmedAt && !site.confirmedAt) kept.confirmedAt = replaced.confirmedAt;
+  if (replaced.preset && !site.preset) {
+    kept.preset = replaced.preset;
+    kept.loginMethods = replaced.loginMethods;
+  }
+  return kept;
+}
+
 export class SiteStore {
   constructor(private readonly file = path.join(configDir(), 'sites.json')) {}
 
@@ -128,8 +143,7 @@ export class SiteStore {
     const defaultWasReplaced = replaced !== undefined && config.defaultSite === replaced.alias;
     const next: SitesConfig = {
       ...config,
-      // Adding the same address again keeps the record that the student signed in to it.
-      sites: [...others, replaced?.confirmedAt && !site.confirmedAt ? { ...site, confirmedAt: replaced.confirmedAt } : site],
+      sites: [...others, keepRecords(site, replaced)],
       defaultSite: makeDefault || defaultWasReplaced || !config.defaultSite ? site.alias : config.defaultSite,
     };
     await this.save(next);
