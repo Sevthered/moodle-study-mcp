@@ -159,6 +159,8 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
   const launch = async (channel: string) =>
     chromium.launchPersistentContext(profile, {
       channel,
+      // Playwright's default is --no-sandbox. This browser opens a site that course text may have chosen.
+      chromiumSandbox: true,
       headless: opts.headless ?? false,
       viewport: null,
       executablePath: process.env.MOODLE_STUDY_BROWSER || undefined,
