@@ -117,21 +117,44 @@ describe.skipIf(!hasChrome)('app link opened by a page, in headless Chrome (S13)
     expect(answered).toBeGreaterThan(0);
   }, 60_000);
 
-  it('refuses a correctly signed link that another site issued', async () => {
-    // md5(wwwroot + passport) has no separator: a site at <campus address>1 gets a valid signature
-    // from the campus by moving the "1" into the passport (in real life: campus.example.evil.example).
-    let campus = '';
-    let evil = '';
-    for (let i = 0; !evil && i < 20; i++) {
+  /**
+   * A campus and a second site whose address is the campus address plus "1". md5(wwwroot + passport)
+   * has no separator, so the second site gets a valid signature from the campus by moving the "1" into
+   * the passport (in real life: campus.example.evil.example).
+   */
+  async function lookAlike(campusPage: (campus: () => string) => http.RequestListener, evilPage: (target: string, res: http.ServerResponse) => void) {
+    for (let i = 0; i < 20; i++) {
       const port = 2000 + crypto.randomInt(4000);
-      campus = await listen(port, launchPage(() => campus)).catch(() => '');
+      let campus = '';
+      campus = await listen(port, campusPage(() => campus)).catch(() => '');
       if (!campus) continue;
-      evil = await listen(port * 10 + 1, (req, res) => {
+      const evil = await listen(port * 10 + 1, (req, res) => {
         const passport = new URL(req.url!, 'http://x').searchParams.get('passport') ?? '';
-        res.writeHead(302, { location: `${campus}/admin/tool/mobile/launch.php?passport=1${passport}&confirmed=1` }).end();
+        evilPage(`${campus}/admin/tool/mobile/launch.php?passport=1${passport}`, res);
       }).catch(() => '');
+      if (evil) return evil;
     }
-    expect(evil).toBe(`${campus}1`);
+    throw new Error('no free pair of ports');
+  }
+
+  it('refuses a correctly signed link that a page of another site opens', async () => {
+    const evil = await lookAlike(launchPage, (target, res) => res.writeHead(302, { location: `${target}&confirmed=1` }).end());
     await expect(signIn(evil)).rejects.toMatchObject({ reason: 'launch-link-other-site' });
+  }, 60_000);
+
+  it('refuses a correctly signed redirect of another site while the page of the added site is still shown', async () => {
+    let answered = 0;
+    const evil = await lookAlike(
+      (campus) => (req, res) => {
+        const passport = new URL(req.url!, 'http://x').searchParams.get('passport');
+        if (!passport) return void res.writeHead(404).end();
+        answered++;
+        res.writeHead(302, { location: appLink(campus(), passport) }).end();
+      },
+      // Its own launch.php is a page, so the browser still shows that address when the campus answers.
+      (target, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<script>setTimeout(() => (location.href = ${JSON.stringify(target)}), 200)</script>`),
+    );
+    await expect(signIn(evil)).rejects.toMatchObject({ reason: 'launch-link-other-site' });
+    expect(answered).toBeGreaterThan(0);
   }, 60_000);
 });

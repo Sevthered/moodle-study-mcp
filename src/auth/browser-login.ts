@@ -109,10 +109,14 @@ export function isLaunchPhpUrl(url: string, wwwroot: string): boolean {
   }
 }
 
-/** The page that made a request; null when it has none (a service worker, a page that is gone). */
-function requestingPage(req: { frame(): { url(): string } }): string | null {
+/**
+ * The address that gave a request its URL: the response that redirected to it, else the page that
+ * opened it. During a redirect the frame still shows the page before it, which can be another site's.
+ * Null when there is none (a service worker, a page that is gone).
+ */
+function issuerOf(req: { redirectedFrom(): { url(): string } | null; frame(): { url(): string } }): string | null {
   try {
-    return req.frame().url();
+    return (req.redirectedFrom() ?? req.frame()).url();
   } catch {
     return null;
   }
@@ -229,7 +233,7 @@ export async function captureTokenViaBrowser(opts: BrowserLoginOptions): Promise
       // HTML variant (iOS user agent or confirmed=1): the page clicks a #launchapp link.
       page.on('request', (req) => {
         if (!APP_LAUNCH.test(req.url())) return;
-        if (fromThisSite(requestingPage(req))) resolve(req.url());
+        if (fromThisSite(issuerOf(req))) resolve(req.url());
         else reject(otherSite());
       });
       context.on('close', () => reject(new ReasonError('login-browser-closed', `The browser was closed before the login finished.${pasteHint}`)));
